@@ -3,7 +3,7 @@ import makeWASocket, {
   DisconnectReason,
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
-import { generate as printQrCode } from "qrcode-terminal";
+import qrcode from "qrcode-terminal";
 
 const AUTH_DIRECTORY = "auth_info_baileys";
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
@@ -42,7 +42,7 @@ export async function startWhatsAppConnection(): Promise<void> {
 
       if (qr) {
         console.log("Leia o QR com WhatsApp > Dispositivos associados:");
-        printQrCode(qr, { small: true });
+        qrcode.generate(qr, { small: true });
       }
 
       if (connection === "open") {
