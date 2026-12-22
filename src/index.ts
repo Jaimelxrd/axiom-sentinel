@@ -1,5 +1,7 @@
-function main(): void {
-  console.log("Bot iniciado: ambiente TypeScript pronto.");
+import { startWhatsAppConnection } from "./connection/whatsapp.connection.js";
+
+async function main(): Promise<void> {
+  await startWhatsAppConnection();
 }
 
-main();
+void main();
