@@ -1,0 +1,62 @@
+import {
+  normalizeMessageContent,
+  type WASocket,
+  type WAMessage,
+} from "@whiskeysockets/baileys";
+
+const MAX_REMEMBERED_MESSAGES = 5_000;
+const processedMessageIds = new Set<string>();
+
+function getTextContent(message: WAMessage): string | undefined {
+  const content = normalizeMessageContent(message.message);
+  const text = content?.conversation ?? content?.extendedTextMessage?.text;
+  return text?.trim() || undefined;
+}
+
+function rememberMessage(messageId: string): void {
+  processedMessageIds.add(messageId);
+
+  if (processedMessageIds.size > MAX_REMEMBERED_MESSAGES) {
+    const oldestMessageId = processedMessageIds.values().next().value;
+    if (oldestMessageId) {
+      processedMessageIds.delete(oldestMessageId);
+    }
+  }
+}
+
+export async function handleIncomingMessages(
+  socket: WASocket,
+  messages: WAMessage[],
+): Promise<void> {
+  for (const message of messages) {
+    const chatId = message.key.remoteJid;
+    const messageId = message.key.id;
+
+    if (message.key.fromMe || !chatId || !messageId) {
+      continue;
+    }
+
+    const text = getTextContent(message);
+    if (!text) {
+      continue;
+    }
+
+    const uniqueId = `${chatId}:${messageId}`;
+    if (processedMessageIds.has(uniqueId)) {
+      continue;
+    }
+
+    rememberMessage(uniqueId);
+    const senderId = message.key.participant ?? chatId;
+    console.log(`Mensagem de texto recebida de ${senderId}.`);
+
+    try {
+      await socket.sendMessage(chatId, {
+        text: "Olá! Recebi a tua mensagem.",
+      });
+    } catch (error) {
+      processedMessageIds.delete(uniqueId);
+      console.error("Não foi possível responder à mensagem.", error);
+    }
+  }
+}

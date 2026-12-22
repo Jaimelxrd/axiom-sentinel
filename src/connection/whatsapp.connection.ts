@@ -4,6 +4,7 @@ import makeWASocket, {
   useMultiFileAuthState,
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
+import { handleIncomingMessages } from "../handlers/message.handler.js";
 
 const AUTH_DIRECTORY = "auth_info_baileys";
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
@@ -37,6 +38,13 @@ export async function startWhatsAppConnection(): Promise<void> {
     let reconnectScheduled = false;
 
     socket.ev.on("creds.update", saveCreds);
+    socket.ev.on("messages.upsert", (event) => {
+      if (event.type !== "notify") {
+        return;
+      }
+
+      void handleIncomingMessages(socket, event.messages);
+    });
     socket.ev.on("connection.update", (update) => {
       const { connection, lastDisconnect, qr } = update;
 
