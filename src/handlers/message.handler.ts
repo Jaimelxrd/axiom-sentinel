@@ -54,7 +54,7 @@ export async function handleIncomingMessages(
     let responseText = getCommandResponse(text);
     if (!responseText) {
       try {
-        responseText = await generateAIResponse(text);
+        responseText = await generateAIResponse(text, chatId);
       } catch (error) {
         console.error("Falha ao gerar resposta com Gemini.", error);
         responseText =
