@@ -4,6 +4,7 @@ import {
   type WAMessage,
 } from "@whiskeysockets/baileys";
 import { getCommandResponse } from "../commands/command.handler.js";
+import { generateAIResponse } from "../services/ai.service.js";
 
 const MAX_REMEMBERED_MESSAGES = 5_000;
 const processedMessageIds = new Set<string>();
@@ -50,8 +51,16 @@ export async function handleIncomingMessages(
     rememberMessage(uniqueId);
     const senderId = message.key.participant ?? chatId;
     console.log(`Mensagem de texto recebida de ${senderId}.`);
-    const responseText =
-      getCommandResponse(text) ?? "Olá! Recebi a tua mensagem.";
+    let responseText = getCommandResponse(text);
+    if (!responseText) {
+      try {
+        responseText = await generateAIResponse(text);
+      } catch (error) {
+        console.error("Falha ao gerar resposta com Gemini.", error);
+        responseText =
+          "Não consegui responder agora. Tenta novamente daqui a pouco.";
+      }
+    }
 
     try {
       await socket.sendMessage(chatId, {
