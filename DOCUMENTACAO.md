@@ -103,6 +103,7 @@ O bot mantém dois modos por conversa: **navegação** e **conversa com IA**. O 
 - No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
 - Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
 - A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
+- A opção 5 apresenta instruções de ajuda; a opção 6 informa que os jogos serão adicionados futuramente.
 - `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
 - A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
 - As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.

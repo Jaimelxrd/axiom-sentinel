@@ -60,6 +60,7 @@ function getMenuSelection(message: WAMessage):
   | "download_video"
   | "process_media"
   | "help"
+  | "games"
   | undefined {
   const response = getInteractiveResponse(message);
   if (response?.type !== "list" && response?.type !== "native_flow") {
@@ -68,13 +69,19 @@ function getMenuSelection(message: WAMessage):
 
   const menuSelections: Record<
     string,
-    "chat" | "transcribe_audio" | "download_video" | "process_media" | "help"
+    | "chat"
+    | "transcribe_audio"
+    | "download_video"
+    | "process_media"
+    | "help"
+    | "games"
   > = {
     menu_chat: "chat",
     menu_transcribe_audio: "transcribe_audio",
     menu_download_video: "download_video",
     menu_process_media: "process_media",
     menu_help: "help",
+    menu_games: "games",
   };
   return response.id ? menuSelections[response.id] : undefined;
 }
@@ -85,15 +92,23 @@ function getNumberedMenuSelection(text: string | undefined):
   | "download_video"
   | "process_media"
   | "help"
+  | "games"
   | undefined {
   const numberedSelections: Record<
     string,
-    "chat" | "transcribe_audio" | "download_video" | "process_media" | "help"
+    | "chat"
+    | "transcribe_audio"
+    | "download_video"
+    | "process_media"
+    | "help"
+    | "games"
   > = {
     "1": "chat",
     "2": "transcribe_audio",
     "3": "download_video",
     "4": "process_media",
+    "5": "help",
+    "6": "games",
   };
   return text ? numberedSelections[text.trim()] : undefined;
 }
@@ -458,7 +473,7 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      `Claro${displayName ? `, ${displayName}` : ""}! Sobre o que gostarias de conversar?`,
+      `Claro${displayName ? `, ${displayName}` : ""}! Sobre o que gostarias de conversar? Para sair da conversa com IA, escreve !sair.`,
     );
     return;
   }
@@ -490,7 +505,23 @@ async function handleReadyUser(
     return;
   }
   if (menuSelection === "help") {
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      renderHelp(displayName),
+    );
+    return;
+  }
+  if (menuSelection === "games") {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      "Os jogos estão planeados e estarão disponíveis em breve!",
+    );
     return;
   }
 
