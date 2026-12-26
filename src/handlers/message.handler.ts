@@ -45,7 +45,9 @@ function getMenuSelection(message: WAMessage):
   | "help"
   | undefined {
   const response = getInteractiveResponse(message);
-  if (response?.type !== "list") return undefined;
+  if (response?.type !== "list" && response?.type !== "native_flow") {
+    return undefined;
+  }
 
   const menuSelections: Record<
     string,
@@ -57,7 +59,7 @@ function getMenuSelection(message: WAMessage):
     menu_process_media: "process_media",
     menu_help: "help",
   };
-  return menuSelections[response.id];
+  return response.id ? menuSelections[response.id] : undefined;
 }
 
 function rememberMessage(messageId: string): void {
@@ -114,23 +116,38 @@ async function sendMainMenu(
   displayName: string,
 ): Promise<void> {
   const menuMessage = buildMainMenuMessage(displayName);
+  const textMenu = renderMainMenu(displayName);
+  let sentText: WAMessage | undefined;
+  if (isGroup && message) {
+    sentText = await socket.sendMessage(
+      chatId,
+      { text: textMenu },
+      { quoted: message },
+    );
+  } else {
+    sentText = await socket.sendMessage(chatId, { text: textMenu });
+  }
+  console.info(
+    `Text menu sent; WhatsApp message ID: ${sentText?.key.id ?? "unknown"}.`,
+  );
+
   try {
+    let sentButtons: WAMessage | undefined;
     if (isGroup && message) {
-      await socket.sendMessage(chatId, menuMessage, { quoted: message });
-      return;
+      sentButtons = await socket.sendMessage(chatId, menuMessage, {
+        quoted: message,
+      });
+    } else {
+      sentButtons = await socket.sendMessage(chatId, menuMessage);
     }
-    await socket.sendMessage(chatId, menuMessage);
+    console.info(
+      `Menu buttons sent; WhatsApp message ID: ${sentButtons?.key.id ?? "unknown"}.`,
+    );
   } catch (error) {
     console.warn(
-      "Could not send the interactive menu; sending the text menu instead.",
+      "Could not send the menu buttons; the text menu was already sent.",
       error instanceof Error ? error.message : "Unknown error.",
     );
-    const textMenu = renderMainMenu(displayName);
-    if (isGroup && message) {
-      await sendReply(socket, chatId, true, message, textMenu);
-      return;
-    }
-    await socket.sendMessage(chatId, { text: textMenu });
   }
 }
 

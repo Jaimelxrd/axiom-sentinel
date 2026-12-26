@@ -1,3 +1,5 @@
+import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
+
 export function renderMainMenu(displayName?: string): string {
   const greeting = displayName ? `, ${displayName}` : "";
   return [
@@ -13,47 +15,32 @@ export function renderMainMenu(displayName?: string): string {
   ].join("\n");
 }
 
-export function buildMainMenuMessage(displayName?: string) {
+export function buildMainMenuMessage(
+  displayName?: string,
+): { interactive: InteractiveMessageOptions } {
   const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
 
   return {
-    list: {
-      title: "AXIOM SENTINEL",
-      body: `${greeting} Escolhe uma opção para continuar.`,
-      footer: "Também podes escrever !menu",
-      buttonText: "Ver opções",
-      sections: [
-        {
-          title: "Funcionalidades",
-          rows: [
-            {
-              id: "menu_chat",
-              title: "Conversar com a IA",
-              description: "Faz uma pergunta ou conversa",
-            },
-            {
-              id: "menu_transcribe_audio",
-              title: "Transcrever áudio",
-              description: "Envia uma nota de voz",
-            },
-            {
-              id: "menu_download_video",
-              title: "Baixar vídeo",
-              description: "Funcionalidade em desenvolvimento",
-            },
-            {
-              id: "menu_process_media",
-              title: "Processar áudio/vídeo",
-              description: "Funcionalidade em desenvolvimento",
-            },
-            {
-              id: "menu_help",
-              title: "Ajuda e menu",
-              description: "Mostra estas opções",
-            },
-          ],
-        },
-      ],
+    interactive: {
+      body: `${greeting} Escolhe um botão abaixo. Também podes responder com o número da opção no menu acima.`,
+      footer: "AXIOM SENTINEL",
+      nativeFlow: {
+        buttons: [
+          { type: "quick_reply", id: "menu_chat", text: "Conversar com a IA" },
+          {
+            type: "quick_reply",
+            id: "menu_transcribe_audio",
+            text: "Transcrever áudio",
+          },
+          { type: "quick_reply", id: "menu_download_video", text: "Baixar vídeo" },
+          {
+            type: "quick_reply",
+            id: "menu_process_media",
+            text: "Processar áudio/vídeo",
+          },
+          { type: "quick_reply", id: "menu_help", text: "Ajuda e menu" },
+        ],
+      },
     },
   };
 }
