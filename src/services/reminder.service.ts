@@ -5,8 +5,10 @@ import {
   createReminder,
   listDueReminders,
   markReminderSent,
+  recordMessageActivity,
   type BotReminder,
 } from "../database/productivity.repository.js";
+import { recordWhatsAppMessage } from "./system.service.js";
 
 export interface ParsedReminder {
   message: string;
@@ -172,6 +174,8 @@ export async function dispatchDueReminders(socket: WASocket): Promise<number> {
         await socket.sendMessage(reminder.user_jid, {
           text: renderBotReply(`◈ Lembrete\n\n${reminder.message}`),
         });
+        recordWhatsAppMessage("sent");
+        void recordMessageActivity(reminder.user_jid, "sent");
         await markReminderSent(reminder.id);
         sent += 1;
       } catch (error) {

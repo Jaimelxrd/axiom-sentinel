@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { isProductivityStorageAvailable } from "../database/productivity.repository.js";
+import { getFeatureSettings, isProductivityStorageAvailable } from "../database/productivity.repository.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -12,6 +12,7 @@ export interface FeatureCapabilities {
   videoDownload: boolean;
   productivityStorage: boolean;
   owner: boolean;
+  featureEnabled: Record<string, boolean>;
 }
 
 export type SenderRole = "OWNER" | "USER";
@@ -52,6 +53,7 @@ export async function getFeatureCapabilities(
       canRun(process.env.YTDLP_PATH?.trim() || "yt-dlp"),
       canRun(process.env.FFMPEG_PATH?.trim() || "ffmpeg"),
     ]);
+  const settings = productivityStorage ? await getFeatureSettings().catch(() => ({})) : {};
 
   return {
     geminiConfigured,
@@ -61,6 +63,7 @@ export async function getFeatureCapabilities(
     videoDownload: ytdlpAvailable && ffmpegAvailable,
     productivityStorage,
     owner: getSenderRole(senderJid) === "OWNER",
+    featureEnabled: settings,
   };
 }
 

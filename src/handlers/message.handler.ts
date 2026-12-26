@@ -42,11 +42,14 @@ import {
   cancelReminder,
   listReminders,
   recordUsage,
+  recordUsageResult,
 } from "../database/productivity.repository.js";
 import { createReminderFromText } from "../services/reminder.service.js";
 import { getSystemStatus, getPingResult } from "../services/system.service.js";
 import { renderPersonalProfile } from "../services/profile.service.js";
-import { getOwnerDashboard } from "../services/owner.service.js";
+import { isOwnerCommand, runOwnerCommand } from "../services/owner.service.js";
+import { getOwnerPanelStorageStatus, isUserBlocked, recordMessageActivity } from "../database/productivity.repository.js";
+import { recordWhatsAppMessage } from "../services/system.service.js";
 import { handleActiveFeature } from "./feature.handler.js";
 
 const MAX_REMEMBERED_MESSAGES = 5_000;
@@ -112,6 +115,34 @@ function getWebSearchQuery(text: string | undefined): string | undefined {
     /^(?:!pesquisar|!search|pesquisa(?: na internet)?|procura na internet|search the web)\s+(.+)$/i,
   );
   return match?.[1]?.trim();
+}
+
+const FEATURE_SETTING_KEY: Record<Exclude<PendingAction, null>, string> = {
+  calculator: "calculator",
+  download_video: "download_video",
+  transcribe_audio: "transcribe_audio",
+  create_sticker: "create_sticker",
+  tasks: "task",
+  reminders: "create_reminder",
+  translate: "translate",
+  summarize_text: "summarize",
+  programming: "programming",
+  web_search: "web_search",
+  summarize_conversation: "summarize_conversation",
+};
+
+function isFeatureUsable(
+  feature: Exclude<PendingAction, null> | "chat",
+  capabilities: Awaited<ReturnType<typeof getFeatureCapabilities>>,
+): boolean {
+  const key = feature === "chat" ? "chat" : FEATURE_SETTING_KEY[feature];
+  if (capabilities.featureEnabled[key] === false) return false;
+  if (["chat", "summarize_text", "summarize_conversation", "translate", "web_search", "programming", "transcribe_audio"].includes(feature)) {
+    if (!capabilities.geminiConfigured) return false;
+  }
+  if (feature === "download_video" && !capabilities.videoDownload) return false;
+  if ((feature === "tasks" || feature === "reminders") && !capabilities.productivityStorage) return false;
+  return true;
 }
 
 function getRequestedAiTask(text: string | undefined):
@@ -196,9 +227,13 @@ async function sendReply(
   const formattedText = renderBotReply(text);
   if (isGroup) {
     await socket.sendMessage(chatId, { text: formattedText }, { quoted: message });
-    return;
+  } else {
+    await socket.sendMessage(chatId, { text: formattedText });
   }
-  await socket.sendMessage(chatId, { text: formattedText });
+  if (senderJid) {
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(senderJid, "sent");
+  }
 }
 
 async function sendMainMenu(
@@ -226,6 +261,8 @@ async function sendMainMenu(
   console.info(
     `Text menu sent; WhatsApp message ID: ${sentText?.key.id ?? "unknown"}.`,
   );
+  recordWhatsAppMessage("sent");
+  void recordMessageActivity(userJid, "sent");
 
   try {
     let sentButtons: WAMessage | undefined;
@@ -239,6 +276,8 @@ async function sendMainMenu(
     console.info(
       `Menu buttons sent; WhatsApp message ID: ${sentButtons?.key.id ?? "unknown"}.`,
     );
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(userJid, "sent");
   } catch (error) {
     console.warn(
       "Could not send the menu buttons; the text menu was already sent.",
@@ -277,6 +316,8 @@ async function startOnboardingInPrivate(
     await socket.sendMessage(chatId, {
       text: renderBotReply(INTRODUCTION_MESSAGE),
     });
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(userJid, "sent");
     return;
   }
 
@@ -284,6 +325,8 @@ async function startOnboardingInPrivate(
     await socket.sendMessage(userJid, {
       text: renderBotReply(INTRODUCTION_MESSAGE),
     });
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(userJid, "sent");
     await sendReply(
       socket,
       chatId,
@@ -480,15 +523,6 @@ async function handleReadyUser(
     await sendReply(socket, chatId, isGroup, message, await renderPersonalProfile(profile));
     return;
   }
-  if (globalCommand === "owner") {
-    const capabilities = await getFeatureCapabilities(userJid);
-    if (!capabilities.owner) {
-      await sendReply(socket, chatId, isGroup, message, "Sem autorização para executar este comando.");
-      return;
-    }
-    await sendReply(socket, chatId, isGroup, message, await getOwnerDashboard());
-    return;
-  }
   if (globalCommand === "cancel") {
     if (state.pending_action || state.interaction_mode === "feature") {
       await saveConversationState(conversationKey, {
@@ -545,6 +579,11 @@ async function handleReadyUser(
   }
 
   if (normalizedText === "!conversar" || normalizedText === "!ia") {
+    const capabilities = await getFeatureCapabilities(userJid);
+    if (!isFeatureUsable("chat", capabilities)) {
+      await sendReply(socket, chatId, isGroup, message, "A conversa com IA está indisponível neste momento. Usa !menu para continuar.");
+      return;
+    }
     await saveConversationState(conversationKey, {
       interaction_mode: "chat",
       current_menu: null,
@@ -561,6 +600,11 @@ async function handleReadyUser(
   }
 
   if (menuSelection === "chat") {
+    const capabilities = await getFeatureCapabilities(userJid);
+    if (!isFeatureUsable("chat", capabilities)) {
+      await sendReply(socket, chatId, isGroup, message, "A conversa com IA está indisponível neste momento. Usa !menu para continuar.");
+      return;
+    }
     await saveConversationState(conversationKey, {
       interaction_mode: "chat",
       current_menu: null,
@@ -625,11 +669,7 @@ async function handleReadyUser(
     directAction ?? (menuSelection ? featureActions[menuSelection] : undefined);
   if (selectedFeature) {
     const capabilities = await getFeatureCapabilities(userJid);
-    const unavailable =
-      ((selectedFeature === "summarize_text" || selectedFeature === "summarize_conversation" || selectedFeature === "translate" || selectedFeature === "web_search" || selectedFeature === "programming" || selectedFeature === "transcribe_audio") && !capabilities.geminiConfigured) ||
-      (selectedFeature === "download_video" && !capabilities.videoDownload) ||
-      ((selectedFeature === "tasks" || selectedFeature === "reminders") && !capabilities.productivityStorage);
-    if (unavailable) {
+    if (!isFeatureUsable(selectedFeature, capabilities)) {
       await sendReply(socket, chatId, isGroup, message, "Esta funcionalidade está indisponível neste momento.");
       return;
     }
@@ -692,6 +732,12 @@ async function handleReadyUser(
       await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
       return;
     }
+    const capabilities = await getFeatureCapabilities(userJid);
+    if (!isFeatureUsable(state.pending_action, capabilities)) {
+      await saveConversationState(conversationKey, { interaction_mode: "navigation", current_menu: null, pending_action: null });
+      await sendReply(socket, chatId, isGroup, message, "Esta funcionalidade está indisponível neste momento. Usa !menu para escolher outra opção.");
+      return;
+    }
     await handleActiveFeature(state.pending_action, {
       socket,
       chatId,
@@ -726,10 +772,19 @@ async function handleReadyUser(
 
   if (state.interaction_mode === "chat") {
     if (!text) return;
+    const capabilities = await getFeatureCapabilities(userJid);
+    if (!isFeatureUsable("chat", capabilities)) {
+      await saveConversationState(conversationKey, { interaction_mode: "navigation", current_menu: null, pending_action: null, clearGeminiHistory: true });
+      await sendReply(socket, chatId, isGroup, message, "A conversa com IA está indisponível neste momento. Voltei ao menu.");
+      return;
+    }
     await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
     try {
-      await sendReply(socket, chatId, isGroup, message, await chatWithAI(text, conversationKey, ownerAuthenticated));
+      const reply = await chatWithAI(text, conversationKey, ownerAuthenticated);
+      await recordUsage(userJid, "chat");
+      await sendReply(socket, chatId, isGroup, message, reply);
     } catch (error) {
+      await recordUsageResult(userJid, "chat", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
       console.error("Gemini conversation request failed.", error instanceof Error ? error.message : "Unknown error.");
       await sendReply(socket, chatId, isGroup, message, "A IA está indisponível neste momento. Tenta novamente mais tarde.");
     } finally {
@@ -849,6 +904,32 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
 
   console.log("Incoming WhatsApp message received.");
   const profile = await getUserProfile(userJid);
+  recordWhatsAppMessage("received");
+  if (profile) void recordMessageActivity(userJid, "received");
+  if (!isConfiguredOwner(userJid)) {
+    try {
+      if (await isUserBlocked(userJid)) {
+        await sendReply(socket, chatId, isGroup, message, "O acesso a este bot está bloqueado. Contacta o suporte se acreditas que isto foi um erro.");
+        return;
+      }
+    } catch {
+      if (await getOwnerPanelStorageStatus() === "available") {
+        await sendReply(socket, chatId, isGroup, message, "Não consegui validar o teu acesso agora. Tenta novamente dentro de alguns instantes.");
+        return;
+      }
+    }
+  }
+  if (isOwnerCommand(text)) {
+    try {
+      await sendReply(socket, chatId, isGroup, message, await runOwnerCommand(userJid, text ?? ""));
+    } catch (error) {
+      const messageText = error instanceof Error && error.message === "Sem autorização para executar este comando."
+        ? error.message
+        : "Não foi possível concluir a operação administrativa. Verifica o estado dos dados e tenta novamente.";
+      await sendReply(socket, chatId, isGroup, message, messageText);
+    }
+    return;
+  }
   const readyProfile = profile?.onboarding_state === "ready" && Boolean(profile.display_name);
   if (!readyProfile) {
     const globalCommand = parseGlobalCommand(text);
@@ -916,6 +997,7 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
   }
   if (!profile) {
     await startOnboardingInPrivate(socket, chatId, userJid, message);
+    void recordMessageActivity(userJid, "received", true);
     return;
   }
 

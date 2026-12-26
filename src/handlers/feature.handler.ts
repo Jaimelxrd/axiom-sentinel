@@ -9,6 +9,8 @@ import {
   cancelReminder,
   listReminders,
   recordUsage,
+  recordUsageResult,
+  recordMessageActivity,
 } from "../database/productivity.repository.js";
 import { calculateRequest } from "../services/calculator.service.js";
 import {
@@ -23,6 +25,7 @@ import { createReminderFromText } from "../services/reminder.service.js";
 import { createSticker } from "../services/sticker.service.js";
 import { downloadPublicVideo } from "../services/video-download.service.js";
 import { handleTaskRequest, parseTaskRequest } from "../services/task.service.js";
+import { recordWhatsAppMessage } from "../services/system.service.js";
 
 class AudioSizeLimitError extends Error {}
 
@@ -62,8 +65,11 @@ async function handleVideoFeature(context: ActiveFeatureContext): Promise<void> 
       mimetype: "video/mp4",
       caption: "◈ AXIOM SENTINEL · vídeo preparado",
     }, isGroup ? { quoted: message } : undefined);
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(context.userJid, "sent");
     await recordUsage(context.userJid, "download_video");
   } catch (error) {
+    await recordUsageResult(context.userJid, "download_video", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await sendReply(error instanceof Error ? `Não consegui descarregar esse vídeo: ${error.message}` : "Não consegui descarregar esse vídeo.");
   } finally {
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
@@ -109,6 +115,7 @@ async function handleTranscriptionFeature(context: ActiveFeatureContext): Promis
     await sendReply(await transcribeIncomingAudio(socket, message));
     await recordUsage(userJid, "transcribe_audio");
   } catch (error) {
+    await recordUsageResult(userJid, "transcribe_audio", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await sendReply(error instanceof AudioSizeLimitError
       ? "O áudio excede o limite de tamanho permitido. Envia uma nota de voz menor."
       : "Não consegui transcrever esse áudio. Envia outra nota de voz compatível.");
@@ -128,8 +135,11 @@ async function handleStickerFeature(context: ActiveFeatureContext): Promise<void
     }));
     const sticker = await createSticker(image);
     await socket.sendMessage(chatId, { sticker }, isGroup ? { quoted: message } : undefined);
+    recordWhatsAppMessage("sent");
+    void recordMessageActivity(userJid, "sent");
     await recordUsage(userJid, "create_sticker");
   } catch (error) {
+    await recordUsageResult(userJid, "create_sticker", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await sendReply(error instanceof Error ? error.message : "Não consegui criar uma figurinha com esta imagem.");
   }
 }
@@ -145,6 +155,7 @@ async function handleTasksFeature(context: ActiveFeatureContext): Promise<void> 
     await sendReply(await handleTaskRequest(userJid, request));
     await recordUsage(userJid, "task");
   } catch (error) {
+    await recordUsageResult(userJid, "task", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await sendReply(error instanceof Error ? error.message : "As tarefas estão indisponíveis neste momento.");
   }
 }
@@ -174,6 +185,7 @@ async function handleRemindersFeature(context: ActiveFeatureContext): Promise<vo
   }
   const reminder = await createReminderFromText(userJid, text).catch(() => undefined);
   if (!reminder) {
+    await recordUsageResult(userJid, "create_reminder", "failed", { errorCode: "invalid_request" });
     await sendReply("Entrada inválida para lembretes. Exemplo: lembra-me amanhã às 9h de estudar Java. Usa !menu para sair.");
     return;
   }
@@ -198,6 +210,7 @@ async function handleTextAIResult(
     await context.sendReply(await runAiTask(task, context.text));
     await recordUsage(context.userJid, task);
   } catch (error) {
+    await recordUsageResult(context.userJid, task, "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await context.sendReply(error instanceof Error ? error.message : "A funcionalidade de IA está indisponível neste momento.");
   }
 }
@@ -213,6 +226,7 @@ async function handleSearchFeature(context: ActiveFeatureContext): Promise<void>
     await sendReply(await searchWeb(text));
     await recordUsage(userJid, "web_search");
   } catch (error) {
+    await recordUsageResult(userJid, "web_search", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await sendReply(error instanceof Error ? `A pesquisa falhou: ${error.message}` : "A pesquisa na internet está indisponível.");
   } finally {
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
@@ -224,6 +238,7 @@ async function handleConversationSummaryFeature(context: ActiveFeatureContext): 
     await context.sendReply(await summarizeConversationWithAI(context.conversationKey));
     await recordUsage(context.userJid, "summarize_conversation");
   } catch (error) {
+    await recordUsageResult(context.userJid, "summarize_conversation", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
     await context.sendReply(error instanceof Error ? error.message : "Não consegui resumir a conversa guardada.");
   }
 }

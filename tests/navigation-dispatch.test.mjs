@@ -117,7 +117,7 @@ test("explicit conversation selection enters AI_CHAT and !menu resets to navigat
   assert.equal((await getConversationState(jid)).pending_action, null);
 });
 
-test("AI_CHAT forwards regular text only to its conversational handler", async () => {
+test("AI_CHAT exits safely when Gemini is not configured", async () => {
   const jid = `chat-route-${crypto.randomUUID()}@s.whatsapp.net`;
   const originalKey = process.env.GEMINI_API_KEY;
   delete process.env.GEMINI_API_KEY;
@@ -128,7 +128,7 @@ test("AI_CHAT forwards regular text only to its conversational handler", async (
     await handleIncomingMessages(socket, [makeTextMessage(jid, "free-chat", "Explica a gravidade em termos simples.")]);
     assert.match(socket.sent.at(-1).text, /IA está indisponível/);
     assert.doesNotMatch(socket.sent.at(-1).text, /Escolhe primeiro uma funcionalidade/);
-    assert.equal((await getConversationState(jid)).interaction_mode, "chat");
+    assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
   } finally {
     if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
     else process.env.GEMINI_API_KEY = originalKey;
@@ -190,14 +190,15 @@ test("calculator rejects unrelated text without switching state or using Gemini"
   assert.equal((await getConversationState(jid)).pending_action, null);
 });
 
-test("invalid video input keeps the selected download feature active", async () => {
+test("download feature is blocked when yt-dlp and FFmpeg are unavailable", async () => {
   const jid = `video-scope-${crypto.randomUUID()}@s.whatsapp.net`;
   await completeUserOnboarding(jid, "Marta");
   const socket = makeSocket();
   await saveConversationState(jid, { interaction_mode: "feature", current_menu: null, pending_action: "download_video" });
   await handleIncomingMessages(socket, [makeTextMessage(jid, "bad-video-input", "Como está o tempo?")]);
-  assert.match(socket.sent.at(-1).text, /link HTTPS público/);
-  assert.equal((await getConversationState(jid)).pending_action, "download_video");
+  assert.match(socket.sent.at(-1).text, /funcionalidade está indisponível/);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.equal((await getConversationState(jid)).pending_action, null);
 });
 
 test("top-level and submenu numbers only select while in NAVIGATION", async () => {

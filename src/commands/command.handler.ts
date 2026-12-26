@@ -128,6 +128,16 @@ export function renderBotReply(text: string): string {
   ].join("\n");
 }
 
+function featureOn(capabilities: FeatureCapabilities, feature: string): boolean {
+  return capabilities.featureEnabled?.[feature] !== false;
+}
+
+function featureLabel(capabilities: FeatureCapabilities, feature: string, label: string, available = true): string {
+  if (!featureOn(capabilities, feature)) return `${label} · desactivada pelo proprietário`;
+  if (!available) return `${label} · indisponível neste ambiente`;
+  return label;
+}
+
 function getAvailableSections(): MenuSection[] {
   return ["ai", "media", "tools", "account"];
 }
@@ -148,34 +158,26 @@ function getSectionDescription(
 ): string[] {
   switch (section) {
     case "ai":
-      if (!capabilities.geminiConfigured) return ["IA indisponível neste momento."];
       return [
         "◈ Conversar: selecciona !conversar para activar a IA.",
-        "1 · Conversar com IA",
-        "2 · Resumir texto",
-        "3 · Resumir conversa com IA",
-        "4 · Traduzir texto",
-        ...(capabilities.webSearchConfigured ? ["5 · Pesquisar na internet"] : []),
-        "6 · Assistente de programação",
+        `1 · ${featureLabel(capabilities, "chat", "Conversar com IA", capabilities.geminiConfigured)}`,
+        `2 · ${featureLabel(capabilities, "summarize", "Resumir texto", capabilities.geminiConfigured)}`,
+        `3 · ${featureLabel(capabilities, "summarize_conversation", "Resumir conversa com IA", capabilities.geminiConfigured)}`,
+        `4 · ${featureLabel(capabilities, "translate", "Traduzir texto", capabilities.geminiConfigured)}`,
+        `5 · ${featureLabel(capabilities, "web_search", "Pesquisar na internet", capabilities.webSearchConfigured)}`,
+        `6 · ${featureLabel(capabilities, "programming", "Assistente de programação", capabilities.geminiConfigured)}`,
       ];
     case "media":
       return [
-        ...(capabilities.transcription ? ["1 · Transcrição de áudio"] : []),
-        ...(capabilities.sticker ? ["2 · Criação de figurinha"] : []),
-        ...(capabilities.videoDownload ? ["3 · Download de vídeo"] : []),
-        ...(!capabilities.transcription && !capabilities.sticker && !capabilities.videoDownload
-          ? ["Multimédia indisponível neste momento."]
-          : []),
+        `1 · ${featureLabel(capabilities, "transcribe_audio", "Transcrição de áudio", capabilities.transcription)}`,
+        `2 · ${featureLabel(capabilities, "create_sticker", "Criação de figurinha", capabilities.sticker)}`,
+        `3 · ${featureLabel(capabilities, "download_video", "Download de vídeo", capabilities.videoDownload)}`,
       ];
     case "tools":
       return [
-        "1 · Calculadora",
-        ...(capabilities.productivityStorage
-          ? [
-              "2 · Gestão de tarefas",
-              "3 · Lembretes",
-            ]
-          : ["Lembretes e tarefas indisponíveis neste momento."]),
+        `1 · ${featureLabel(capabilities, "calculator", "Calculadora")}`,
+        `2 · ${featureLabel(capabilities, "task", "Gestão de tarefas", capabilities.productivityStorage)}`,
+        `3 · ${featureLabel(capabilities, "create_reminder", "Lembretes", capabilities.productivityStorage)}`,
       ];
     case "account":
       return [

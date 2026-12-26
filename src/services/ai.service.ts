@@ -56,12 +56,13 @@ export type UserTextDecision =
 let client: GoogleGenAI | undefined;
 
 async function trackGeminiRequest<T>(request: Promise<T>): Promise<T> {
+  const startedAt = performance.now();
   try {
     const result = await request;
-    recordGeminiResult(true);
+    recordGeminiResult(true, performance.now() - startedAt);
     return result;
   } catch (error) {
-    recordGeminiResult(false);
+    recordGeminiResult(false, performance.now() - startedAt, error);
     throw error;
   }
 }

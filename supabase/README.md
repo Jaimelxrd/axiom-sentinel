@@ -1,7 +1,31 @@
 # Supabase
 
-This directory holds the local configuration for your Supabase project, along with the migrations, functions, and seed data you add over time. Commit it to version control, but leave out local CLI state such as `.temp/` and any file with secrets, like `functions/.env`.
+As migrações desta pasta mantêm o esquema do AXIOM SENTINEL. A migration `20261227120000_expand_owner_control_panel.sql` acrescenta atividade agregada diária, contagem de utilizações concluídas/falhadas, estado de bloqueio de utilizadores, interruptores de funcionalidades, eventos administrativos e configuração de alertas. Não guarda conteúdo das mensagens.
 
-Run `supabase --help` to see what the CLI can do, or read the [local development guide](https://supabase.com/docs/guides/local-development).
+Antes de aplicar uma migration ligada ao projeto:
 
-[Supabase](https://supabase.com) is an open source Postgres development platform.
+```powershell
+npx.cmd supabase db push --linked --dry-run
+```
+
+Depois de rever a lista e o SQL, aplicar com:
+
+```powershell
+npx.cmd supabase db push --linked
+```
+
+O painel `!admin` exige que `OWNER_JID` contenha o JID WhatsApp canónico do proprietário. Sem essa configuração, todos os comandos administrativos permanecem bloqueados.
+
+## Comandos administrativos
+
+- `!admin` — resumo
+- `!admin status` / `!admin services` — saúde e métricas observadas
+- `!admin users` — registos, atividade e mensagens
+- `!admin features` — disponibilidade, usos e falhas
+- `!admin user <JID>` — perfil e utilização de um utilizador
+- `!admin blocked` — utilizadores bloqueados
+- `!admin block <JID> [motivo]` e `!admin unblock <JID>` — pedem confirmação via `!admin confirm`
+- `!admin feature <chave> on|off` e `!admin alerts on|off` — pedem confirmação
+- `!admin errors`, `!admin logs`, `!admin alerts`, `!admin help`
+
+As métricas de mensagens começam quando esta migration e a versão instrumentada estiverem ativas. Latências e contagens de chamadas de serviços são métricas observadas desde o arranque atual do processo; não representam histórico anterior.
