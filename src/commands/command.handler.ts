@@ -2,6 +2,24 @@ import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
 import type { FeatureCapabilities } from "../services/capabilities.service.js";
 
 export type MenuSection = "ai" | "media" | "tools" | "account";
+export type MenuAction =
+  | `section_${MenuSection}`
+  | "chat"
+  | "summarize_text"
+  | "summarize_conversation"
+  | "translate"
+  | "web_search"
+  | "programming"
+  | "transcribe_audio"
+  | "create_sticker"
+  | "download_video"
+  | "calculator"
+  | "tasks"
+  | "reminders"
+  | "profile"
+  | "status"
+  | "ping"
+  | "help";
 export type GlobalCommand = "menu" | "help" | "cancel" | "exit" | "status" | "ping" | "profile" | "owner";
 
 export function parseGlobalCommand(text: string | undefined): GlobalCommand | undefined {
@@ -55,6 +73,50 @@ export function parseMenuCommand(text: string | undefined): MenuSection | undefi
   return aliases[match[1]!];
 }
 
+export function parseMenuActionSelection(
+  text: string | undefined,
+  currentMenu: MenuSection | null,
+): MenuAction | undefined {
+  const value = text?.trim();
+  if (!value || !/^\d+$/.test(value)) return undefined;
+  if (!currentMenu) {
+    const main: Record<string, MenuAction> = {
+      "1": "section_ai",
+      "2": "section_media",
+      "3": "section_tools",
+      "4": "section_account",
+    };
+    return main[value];
+  }
+
+  const bySection: Record<MenuSection, Record<string, MenuAction>> = {
+    ai: {
+      "1": "chat",
+      "2": "summarize_text",
+      "3": "summarize_conversation",
+      "4": "translate",
+      "5": "web_search",
+      "6": "programming",
+    },
+    media: {
+      "1": "transcribe_audio",
+      "2": "create_sticker",
+      "3": "download_video",
+    },
+    tools: {
+      "1": "calculator",
+      "2": "tasks",
+      "3": "reminders",
+    },
+    account: {
+      "1": "profile",
+      "2": "status",
+      "3": "ping",
+    },
+  };
+  return bySection[currentMenu]?.[value];
+}
+
 export function renderBotReply(text: string): string {
   const framedLines = text.split(/\r?\n/).map((line) => `│ ${line}`);
   return [
@@ -89,34 +151,37 @@ function getSectionDescription(
       if (!capabilities.geminiConfigured) return ["IA indisponível neste momento."];
       return [
         "◈ Conversar: selecciona !conversar para activar a IA.",
-        "◈ Texto: ‘resume: texto’. Conversa: !resumir-conversa.",
-        "◈ Tradução: ‘traduz para inglês: texto’. ",
-        ...(capabilities.webSearchConfigured ? ["◈ Pesquisa: ‘pesquisa na internet por …’. "] : []),
+        "1 · Conversar com IA",
+        "2 · Resumir texto",
+        "3 · Resumir conversa com IA",
+        "4 · Traduzir texto",
+        ...(capabilities.webSearchConfigured ? ["5 · Pesquisar na internet"] : []),
+        "6 · Assistente de programação",
       ];
     case "media":
       return [
-        ...(capabilities.transcription ? ["◈ Transcrição: selecciona !transcrever e envia uma nota de voz."] : []),
-        ...(capabilities.sticker ? ["◈ Figurinha: envia !sticker e depois uma imagem."] : []),
-        ...(capabilities.videoDownload ? ["◈ Vídeo: selecciona !video e envia um link público suportado."] : []),
+        ...(capabilities.transcription ? ["1 · Transcrição de áudio"] : []),
+        ...(capabilities.sticker ? ["2 · Criação de figurinha"] : []),
+        ...(capabilities.videoDownload ? ["3 · Download de vídeo"] : []),
         ...(!capabilities.transcription && !capabilities.sticker && !capabilities.videoDownload
           ? ["Multimédia indisponível neste momento."]
           : []),
       ];
     case "tools":
       return [
-        "◈ Calculadora: escreve uma expressão ou ‘quanto é 25% de 850?’. ",
+        "1 · Calculadora",
         ...(capabilities.productivityStorage
           ? [
-              "◈ Tarefa: ‘cria tarefa estudar Java’ ou !tarefas.",
-              "◈ Lembrete: ‘lembra-me amanhã às 9h de estudar’. Consulta com !lembretes.",
+              "2 · Gestão de tarefas",
+              "3 · Lembretes",
             ]
           : ["Lembretes e tarefas indisponíveis neste momento."]),
       ];
     case "account":
       return [
-        "◈ Perfil: !perfil.",
-        "◈ Estado dos serviços: !status.",
-        "◈ Latência: !ping.",
+        "1 · Perfil do utilizador",
+        "2 · Estado do sistema",
+        "3 · Latência",
         ...(capabilities.productivityStorage
           ? ["Estatísticas pessoais incluídas em !perfil."]
           : []),
@@ -130,7 +195,7 @@ export function renderMainMenu(
 ): string {
   const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
   const sections = getAvailableSections();
-  const rows = sections.map((section) => `┃ ◈ ${getSectionTitle(section)} · !menu ${section}`);
+  const rows = sections.map((section, index) => `┃ ${index + 1} · ◈ ${getSectionTitle(section)} · !menu ${section}`);
 
   return [
     "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
@@ -194,7 +259,7 @@ export function buildMainMenuMessage(
   const buttonSections = getAvailableSections().slice(0, 3);
   return {
     interactive: {
-      body: `${greeting} Escolhe uma categoria ou pede o que precisas. Para Conta, escreve !menu account.`,
+      body: `${greeting} Escolhe uma categoria para continuar. Para Conta, escreve !menu account.`,
       footer: "AXIOM SENTINEL",
       nativeFlow: {
         buttons: buttonSections.map((section) => ({

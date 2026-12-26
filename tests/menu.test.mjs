@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   parseGlobalCommand,
+  parseMenuActionSelection,
   parseMenuCommand,
   renderBotReply,
   renderHelp,
@@ -50,7 +51,12 @@ test("menu command router recognizes all categories and safe spelling variants",
   assert.equal(parseMenuCommand("!menu ferramentas"), "tools");
   assert.equal(parseMenuCommand("!menu status"), "account");
   assert.equal(parseMenuCommand("!menu nonsense"), undefined);
-  assert.match(renderSubmenu("ai", capabilities), /!resumir-conversa/);
+  assert.match(renderSubmenu("ai", capabilities), /3 · Resumir conversa com IA/);
+  assert.equal(parseMenuActionSelection("3", null), "section_tools");
+  assert.equal(parseMenuActionSelection("1", "tools"), "calculator");
+  assert.equal(parseMenuActionSelection("1", "ai"), "chat");
+  assert.equal(parseMenuActionSelection("1", "calculator"), undefined);
+  assert.equal(parseMenuActionSelection("4", "tools"), undefined);
 });
 
 test("global commands normalize case and known help typo", () => {

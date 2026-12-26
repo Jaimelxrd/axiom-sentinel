@@ -4,15 +4,30 @@ interface ConversationRow {
   chat_id: string;
   gemini_interaction_id: string | null;
   interaction_mode: InteractionMode;
+  current_menu: MenuSection | null;
   pending_action: PendingAction;
   updated_at: string;
 }
 
 export type InteractionMode = "navigation" | "chat" | "feature";
-export type PendingAction = "transcribe_audio" | "create_sticker" | "download_video" | "tools" | null;
+export type MenuSection = "ai" | "media" | "tools" | "account";
+export type PendingAction =
+  | "transcribe_audio"
+  | "create_sticker"
+  | "download_video"
+  | "calculator"
+  | "tasks"
+  | "reminders"
+  | "translate"
+  | "summarize_text"
+  | "summarize_conversation"
+  | "web_search"
+  | "programming"
+  | null;
 
 export interface ConversationState {
   interaction_mode: InteractionMode;
+  current_menu: MenuSection | null;
   pending_action: PendingAction;
   gemini_interaction_id: string | null;
 }
@@ -23,6 +38,7 @@ function getMemoryConversation(chatId: string): ConversationState {
   return (
     memoryConversations.get(chatId) ?? {
       interaction_mode: "navigation",
+      current_menu: null,
       pending_action: null,
       gemini_interaction_id: null,
     }
@@ -42,6 +58,7 @@ async function saveConversationRow(
       chat_id: chatId,
       gemini_interaction_id: state.gemini_interaction_id,
       interaction_mode: state.interaction_mode,
+      current_menu: state.current_menu,
       pending_action: state.pending_action,
       updated_at: new Date().toISOString(),
     } satisfies ConversationRow,
@@ -60,7 +77,7 @@ export async function getConversationState(
   try {
     const { data, error } = await supabase
       .from("bot_conversations")
-      .select("gemini_interaction_id, interaction_mode, pending_action")
+      .select("gemini_interaction_id, interaction_mode, current_menu, pending_action")
       .eq("chat_id", chatId)
       .maybeSingle<Pick<ConversationRow, keyof ConversationState>>();
 
@@ -69,6 +86,7 @@ export async function getConversationState(
 
     const state: ConversationState = {
       interaction_mode: data.interaction_mode,
+      current_menu: data.current_menu,
       pending_action: data.pending_action,
       gemini_interaction_id: data.gemini_interaction_id,
     };
@@ -86,12 +104,14 @@ export async function getConversationState(
 export async function saveConversationState(
   chatId: string,
   update: Pick<ConversationState, "interaction_mode" | "pending_action"> & {
+    current_menu?: MenuSection | null;
     clearGeminiHistory?: boolean;
   },
 ): Promise<void> {
   const previous = await getConversationState(chatId);
   const nextState: ConversationState = {
     interaction_mode: update.interaction_mode,
+    current_menu: "current_menu" in update ? update.current_menu ?? null : previous.current_menu,
     pending_action: update.pending_action,
     gemini_interaction_id: update.clearGeminiHistory
       ? null

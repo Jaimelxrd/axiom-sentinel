@@ -29,7 +29,7 @@ function makeTextMessage(jid, id, text) {
   };
 }
 
-test("!menu tools exits AI chat into FEATURE_ACTIVE; help and exit remain global", async () => {
+test("submenu navigation persists and global help/exit remain available", async () => {
   const jid = `navigation-${crypto.randomUUID()}@s.whatsapp.net`;
   await completeUserOnboarding(jid, "Marta");
   await saveConversationState(jid, { interaction_mode: "chat", pending_action: null });
@@ -38,12 +38,13 @@ test("!menu tools exits AI chat into FEATURE_ACTIVE; help and exit remain global
   await handleIncomingMessages(socket, [makeTextMessage(jid, "menu-tools", "!menu tools")]);
   assert.match(socket.sent.at(-1).text, /FERRAMENTAS/);
   assert.match(socket.sent.at(-1).text, /Calculadora/);
-  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
-  assert.equal((await getConversationState(jid)).pending_action, "tools");
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.equal((await getConversationState(jid)).current_menu, "tools");
+  assert.equal((await getConversationState(jid)).pending_action, null);
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "typo-help", "!ajdua")]);
   assert.match(socket.sent.at(-1).text, /AXIOM SENTINEL/);
-  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "exit-chat", "!sair")]);
   assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
@@ -54,7 +55,7 @@ test("menu commands work before onboarding and account opens the correct submenu
   const socket = makeSocket();
   await handleIncomingMessages(socket, [makeTextMessage(jid, "account-menu", "!menu account")]);
   assert.match(socket.sent.at(-1).text, /CONTA/);
-  assert.match(socket.sent.at(-1).text, /!perfil/);
+  assert.match(socket.sent.at(-1).text, /Perfil do utilizador/);
   assert.doesNotMatch(socket.sent.at(-1).text, /AI INTELLIGENCE|MEDIA LAB/);
 });
 
@@ -83,8 +84,11 @@ test("opening a category cancels stale media waits so the next request can run",
   const socket = makeSocket();
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "open-tools", "!menu tools")]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.equal((await getConversationState(jid)).current_menu, "tools");
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "select-calculator", "1")]);
   assert.equal((await getConversationState(jid)).interaction_mode, "feature");
-  assert.equal((await getConversationState(jid)).pending_action, "tools");
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
   await handleIncomingMessages(socket, [makeTextMessage(jid, "calculate", "Quanto é 2 + 2?")]);
   assert.match(socket.sent.at(-1).text, /4/);
 });
@@ -111,6 +115,24 @@ test("explicit conversation selection enters AI_CHAT and !menu resets to navigat
   await handleIncomingMessages(socket, [makeTextMessage(jid, "back-menu", "!menu")]);
   assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
   assert.equal((await getConversationState(jid)).pending_action, null);
+});
+
+test("AI_CHAT forwards regular text only to its conversational handler", async () => {
+  const jid = `chat-route-${crypto.randomUUID()}@s.whatsapp.net`;
+  const originalKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  await completeUserOnboarding(jid, "Marta");
+  await saveConversationState(jid, { interaction_mode: "chat", current_menu: null, pending_action: null });
+  const socket = makeSocket();
+  try {
+    await handleIncomingMessages(socket, [makeTextMessage(jid, "free-chat", "Explica a gravidade em termos simples.")]);
+    assert.match(socket.sent.at(-1).text, /IA está indisponível/);
+    assert.doesNotMatch(socket.sent.at(-1).text, /Escolhe primeiro uma funcionalidade/);
+    assert.equal((await getConversationState(jid)).interaction_mode, "chat");
+  } finally {
+    if (originalKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = originalKey;
+  }
 });
 
 test("unauthorized owner command does not reveal owner configuration", async () => {
@@ -144,15 +166,75 @@ test("only the configured OWNER_JID receives the Senhor treatment", async () => 
   }
 });
 
-test("FEATURE_ACTIVE tools rejects AI requests and stays scoped to tool handlers", async () => {
-  const jid = `tools-scope-${crypto.randomUUID()}@s.whatsapp.net`;
+test("calculator rejects unrelated text without switching state or using Gemini", async () => {
+  const jid = `calculator-scope-${crypto.randomUUID()}@s.whatsapp.net`;
   await completeUserOnboarding(jid, "Marta");
   const socket = makeSocket();
   await handleIncomingMessages(socket, [makeTextMessage(jid, "select-tools", "!menu tools")]);
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "select-calculator", "1")]);
 
-  await handleIncomingMessages(socket, [makeTextMessage(jid, "ask-translation", "traduz para inglês: bom dia")]);
-  assert.match(socket.sent.at(-1).text, /Esta área aceita cálculos, tarefas e lembretes/);
-  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "bad-input-1", "sdf")]);
+  assert.match(socket.sent.at(-1).text, /expressão matemática/);
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "bad-input-2", "porque a Terra é plana?")]);
+  assert.match(socket.sent.at(-1).text, /expressão matemática/);
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "valid-input", "3 + 4")]);
+  assert.match(socket.sent.at(-1).text, /7/);
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "leave-calculator", "!sair")]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.equal((await getConversationState(jid)).pending_action, null);
+});
+
+test("invalid video input keeps the selected download feature active", async () => {
+  const jid = `video-scope-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+  await saveConversationState(jid, { interaction_mode: "feature", current_menu: null, pending_action: "download_video" });
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "bad-video-input", "Como está o tempo?")]);
+  assert.match(socket.sent.at(-1).text, /link HTTPS público/);
+  assert.equal((await getConversationState(jid)).pending_action, "download_video");
+});
+
+test("top-level and submenu numbers only select while in NAVIGATION", async () => {
+  const jid = `number-context-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "main-tools", "3")]);
+  assert.equal((await getConversationState(jid)).current_menu, "tools");
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "tools-one", "1")]);
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "calculator-four", "4")]);
+  assert.match(socket.sent.at(-1).text, /expressão matemática/);
+  assert.equal((await getConversationState(jid)).pending_action, "calculator");
+});
+
+test("two users can select different features without sharing state", async () => {
+  const jidA = `state-a-${crypto.randomUUID()}@s.whatsapp.net`;
+  const jidB = `state-b-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jidA, "Marta");
+  await completeUserOnboarding(jidB, "Kiko");
+  const socket = makeSocket();
+
+  await Promise.all([
+    handleIncomingMessages(socket, [makeTextMessage(jidA, "a-tools", "!menu tools")]),
+    handleIncomingMessages(socket, [makeTextMessage(jidB, "b-ai", "!menu ai")]),
+  ]);
+  await Promise.all([
+    handleIncomingMessages(socket, [makeTextMessage(jidA, "a-calculator", "1")]),
+    handleIncomingMessages(socket, [makeTextMessage(jidB, "b-chat", "1")]),
+  ]);
+
+  assert.equal((await getConversationState(jidA)).interaction_mode, "feature");
+  assert.equal((await getConversationState(jidA)).pending_action, "calculator");
+  assert.equal((await getConversationState(jidB)).interaction_mode, "chat");
+  assert.equal((await getConversationState(jidB)).pending_action, null);
 });
 
 test("media must be selected before an audio message is processed", async () => {

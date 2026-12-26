@@ -436,7 +436,15 @@ O projecto será considerado concluído quando:
 
 O menu principal tem quatro áreas: Inteligência, Multimédia, Ferramentas e Conta. Abre-as com !menu ai, !menu media, !menu tools e !menu account. A Conta contém !perfil, !status e !ping. O menu principal não inclui detalhes técnicos nem assinatura de autoria; a autoria discreta aparece apenas em !ajuda.
 
-Comandos globais: !menu, !menu ai, !menu media, !menu tools, !menu account, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !menu regressa sempre a NAVIGATION; !sair limpa tambem o historico Gemini. A conversa livre requer !conversar. Texto comum em NAVIGATION apenas apresenta o menu e nunca e enviado ao Gemini. !menu tools activa FEATURE_ACTIVE, restrito a calculadora, tarefas e lembretes. Transcricao, figurinha e video exigem seleccao explicita por !transcrever, !sticker ou !video.
+Comandos globais: !menu, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !menu regressa a NAVIGATION e limpa a seleccao actual; !sair termina AI_CHAT ou FEATURE_ACTIVE e regressa a NAVIGATION. Os numeros so sao interpretados no submenu guardado em current_menu. Dentro de FEATURE_ACTIVE, qualquer numero e entrada da funcionalidade.
+
+A conversa livre requer !conversar ou a opcao 1 do submenu !menu ai.
+
+## Maquina de estados e isolamento
+
+Cada conversa directa e cada participante de grupo possui estado proprio. NAVIGATION conserva o submenu actual, mas nao encaminha texto livre para o Gemini. A seleccao numerica ou interactiva de uma funcao grava FEATURE_ACTIVE e o identificador exacto em pending_action. O dispatcher chama handlers independentes em src/handlers/feature.handler.ts para calculadora, tarefas, lembretes, traducao, resumo, pesquisa, programacao, audio, stickers e video. Entradas invalidas recebem instrucao especifica e preservam o estado.
+
+AI_CHAT e o unico estado encaminhado para chatWithAI. Funcoes especializadas podem usar servicos de IA estritamente para traduzir, resumir, pesquisar ou apoiar programacao; nao podem responder livremente nem trocar de funcao. A fila serializa mensagens por JID remetente.
 
 ## Funcionalidades e estado real
 
@@ -457,6 +465,8 @@ OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH
 
 A migracao supabase/migrations/20261226200000_add_feature_interaction_mode.sql permite navigation/chat/feature e pending_action tools. Foi criada localmente e nao aplicada em producao.
 A migracao supabase/migrations/20261226180000_add_productivity_and_usage.sql cria tabelas de tarefas, lembretes e utilizacao com RLS, indices e permissoes service_role, e amplia a constraint de estados de conversa. Foi criada localmente e NAO aplicada a producao. Aplicar apenas depois de rever a ligacao e o dry-run.
+
+A migracao supabase/migrations/20261226200000_add_feature_interaction_mode.sql permite navigation/chat/feature, grava current_menu e restringe pending_action as funcoes implementadas. Foi criada localmente e nao aplicada em producao; a persistencia do novo formato exige aplica-la ao Supabase.
 
 O scheduler de lembretes vive no processo Baileys e consulta a base a cada 30 segundos. Se o processo for suspenso/desligado, os avisos atrasam ate voltar; um worker sempre activo e necessario para entrega pontual. Baileys grava a sessao em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estrategia segura de credenciais. Nao foi encontrada configuracao de deploy concreta neste repositorio.
 

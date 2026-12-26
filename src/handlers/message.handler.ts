@@ -1,5 +1,4 @@
 ﻿import {
-  downloadMediaMessage,
   getInteractiveResponse,
   normalizeMessageContent,
   type WASocket,
@@ -12,12 +11,15 @@ import {
   renderHelp,
   renderMainMenu,
   parseMenuCommand,
+  parseMenuActionSelection,
   parseGlobalCommand,
+  type MenuAction,
   type MenuSection,
 } from "../commands/command.handler.js";
 import {
   getConversationState,
   saveConversationState,
+  type PendingAction,
 } from "../database/conversation.repository.js";
 import {
   completeUserOnboarding,
@@ -26,20 +28,15 @@ import {
   type UserProfile,
 } from "../database/user-profile.repository.js";
 import {
-  getSupportedAudioMimeType,
-  MAX_TRANSCRIPTION_AUDIO_BYTES,
   chatWithAI,
   routeUserText,
   summarizeConversationWithAI,
-  transcribeAudio,
   type UserTextDecision,
 } from "../services/ai.service.js";
 import { getIdentityQuestionReply } from "../services/identity.service.js";
 import { getFeatureCapabilities, isConfiguredOwner } from "../services/capabilities.service.js";
 import { calculateRequest } from "../services/calculator.service.js";
 import { runAiTask, searchWeb } from "../services/ai.service.js";
-import { createSticker } from "../services/sticker.service.js";
-import { downloadPublicVideo } from "../services/video-download.service.js";
 import { handleTaskRequest, parseTaskRequest } from "../services/task.service.js";
 import {
   cancelReminder,
@@ -50,6 +47,7 @@ import { createReminderFromText } from "../services/reminder.service.js";
 import { getSystemStatus, getPingResult } from "../services/system.service.js";
 import { renderPersonalProfile } from "../services/profile.service.js";
 import { getOwnerDashboard } from "../services/owner.service.js";
+import { handleActiveFeature } from "./feature.handler.js";
 
 const MAX_REMEMBERED_MESSAGES = 5_000;
 const GROUP_JID_SUFFIX = "@g.us";
@@ -68,8 +66,6 @@ const INTRODUCTION_MESSAGE = [
   "◆ Como gostarias que eu te chamasse?",
 ].join("\n");
 
-class AudioSizeLimitError extends Error {}
-
 function getTextContent(message: WAMessage): string | undefined {
   const content = normalizeMessageContent(message.message);
   const text =
@@ -80,50 +76,34 @@ function getTextContent(message: WAMessage): string | undefined {
   return text?.trim() || undefined;
 }
 
-type MenuSelection =
-  | `section_${MenuSection}`
-  | "chat"
-  | "transcribe_audio"
-  | "create_sticker"
-  | "download_video"
-  | "help"
-  | "profile"
-  | "status"
-  | "owner";
-
-function getMenuSelection(message: WAMessage): MenuSelection | undefined {
+function getMenuSelection(message: WAMessage): MenuAction | undefined {
   const response = getInteractiveResponse(message);
   if (response?.type !== "list" && response?.type !== "native_flow") {
     return undefined;
   }
 
-  const menuSelections: Record<string, MenuSelection> = {
+  const menuSelections: Record<string, MenuAction> = {
     menu_section_ai: "section_ai",
     menu_section_media: "section_media",
     menu_section_tools: "section_tools",
     menu_section_account: "section_account",
     menu_chat: "chat",
+    menu_summarize_text: "summarize_text",
+    menu_summarize_conversation: "summarize_conversation",
+    menu_translate: "translate",
+    menu_web_search: "web_search",
+    menu_programming: "programming",
     menu_transcribe_audio: "transcribe_audio",
     menu_download_video: "download_video",
+    menu_calculator: "calculator",
+    menu_tasks: "tasks",
+    menu_reminders: "reminders",
     menu_create_sticker: "create_sticker",
     menu_help: "help",
     menu_profile: "profile",
     menu_status: "status",
-    menu_owner: "owner",
   };
   return response.id ? menuSelections[response.id] : undefined;
-}
-
-function getNumberedMenuSelection(text: string | undefined): MenuSelection | undefined {
-  const numberedSelections: Record<string, MenuSelection> = {
-    "1": "section_ai",
-    "2": "section_media",
-    "3": "section_tools",
-    "4": "section_account",
-    "5": "section_account",
-    "6": "help",
-  };
-  return text ? numberedSelections[text.trim()] : undefined;
 }
 
 function getWebSearchQuery(text: string | undefined): string | undefined {
@@ -167,12 +147,6 @@ function getRequestedAiTask(text: string | undefined):
 
   const naturalProgramming = text.match(/^(?:explica|corrige|analisa)\s+(?:este\s+)?(?:erro|c[oó]digo)\s*[:\n]\s*([\s\S]+)$/i);
   if (naturalProgramming) return { task: "programming", input: naturalProgramming[1]!.trim() };
-  return undefined;
-}
-
-function getVideoUrl(text: string | undefined): string | undefined {
-  if (!text) return undefined;
-  if (/^!video\s+/i.test(text)) return text.replace(/^!video\s+/i, "").trim();
   return undefined;
 }
 
@@ -289,64 +263,6 @@ async function sendSubmenu(
     message,
     renderSubmenu(section, capabilities),
   );
-}
-
-async function clearPendingOperation(
-  conversationKey: string,
-  state: Awaited<ReturnType<typeof getConversationState>>,
-): Promise<Awaited<ReturnType<typeof getConversationState>>> {
-  if (!state.pending_action) return state;
-  await saveConversationState(conversationKey, {
-    interaction_mode: state.interaction_mode,
-    pending_action: null,
-  });
-  return { ...state, pending_action: null };
-}
-
-async function downloadAudioWithinLimit(
-  socket: WASocket,
-  message: WAMessage,
-): Promise<Buffer> {
-  const stream = await downloadMediaMessage(
-    message,
-    "stream",
-    {},
-    { logger: socket.logger, reuploadRequest: socket.updateMediaMessage },
-  );
-  const chunks: Buffer[] = [];
-  let totalBytes = 0;
-
-  for await (const chunk of stream) {
-    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-    totalBytes += buffer.length;
-    if (totalBytes > MAX_TRANSCRIPTION_AUDIO_BYTES) {
-      stream.destroy();
-      throw new AudioSizeLimitError("Audio file exceeds the supported size limit.");
-    }
-    chunks.push(buffer);
-  }
-
-  return Buffer.concat(chunks, totalBytes);
-}
-
-async function transcribeIncomingAudio(
-  socket: WASocket,
-  message: WAMessage,
-): Promise<string> {
-  const audio = normalizeMessageContent(message.message)?.audioMessage;
-  const mimeType = getSupportedAudioMimeType(audio?.mimetype);
-  if (!audio || !mimeType) {
-    return "Esse formato de áudio ainda não é suportado.";
-  }
-  if (
-    audio.fileLength !== undefined &&
-    Number(audio.fileLength) > MAX_TRANSCRIPTION_AUDIO_BYTES
-  ) {
-    throw new AudioSizeLimitError("Audio file exceeds the supported size limit.");
-  }
-
-  const audioBuffer = await downloadAudioWithinLimit(socket, message);
-  return transcribeAudio(audioBuffer, mimeType);
 }
 
 async function startOnboardingInPrivate(
@@ -513,6 +429,7 @@ async function handleReadyUser(
   if (globalCommand === "exit") {
     await saveConversationState(conversationKey, {
       interaction_mode: "navigation",
+      current_menu: null,
       pending_action: null,
       clearGeminiHistory: true,
     });
@@ -524,6 +441,7 @@ async function handleReadyUser(
   if (globalCommand === "menu") {
     await saveConversationState(conversationKey, {
       interaction_mode: "navigation",
+      current_menu: null,
       pending_action: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
@@ -532,10 +450,10 @@ async function handleReadyUser(
   }
   const requestedSection = parseMenuCommand(text);
   if (requestedSection) {
-    const nextMode = requestedSection === "tools" ? "feature" : "navigation";
     await saveConversationState(conversationKey, {
-      interaction_mode: nextMode,
-      pending_action: requestedSection === "tools" ? "tools" : null,
+      interaction_mode: "navigation",
+      current_menu: requestedSection,
+      pending_action: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
     await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
@@ -602,13 +520,17 @@ async function handleReadyUser(
   }
 
   const menuSelection =
-    getMenuSelection(message) ?? getNumberedMenuSelection(text);
+    getMenuSelection(message) ??
+    (state.interaction_mode === "navigation"
+      ? parseMenuActionSelection(text, state.current_menu)
+      : undefined);
 
   if (menuSelection?.startsWith("section_")) {
     const section = menuSelection.slice("section_".length) as MenuSection;
     await saveConversationState(conversationKey, {
-      interaction_mode: section === "tools" ? "feature" : "navigation",
-      pending_action: section === "tools" ? "tools" : null,
+      interaction_mode: "navigation",
+      current_menu: section,
+      pending_action: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
     await sendSubmenu(
@@ -625,6 +547,7 @@ async function handleReadyUser(
   if (normalizedText === "!conversar" || normalizedText === "!ia") {
     await saveConversationState(conversationKey, {
       interaction_mode: "chat",
+      current_menu: null,
       pending_action: null,
     });
     await sendReply(
@@ -640,6 +563,7 @@ async function handleReadyUser(
   if (menuSelection === "chat") {
     await saveConversationState(conversationKey, {
       interaction_mode: "chat",
+      current_menu: null,
       pending_action: null,
     });
     await sendReply(
@@ -651,48 +575,16 @@ async function handleReadyUser(
     );
     return;
   }
-  if (normalizedText === "!transcrever" || normalizedText === "!audio") {
-    await saveConversationState(conversationKey, {
-      interaction_mode: "feature",
-      pending_action: "transcribe_audio",
-    });
-    await sendReply(socket, chatId, isGroup, message, "Envia a nota de voz que queres transcrever. Usa !cancelar para sair desta funcionalidade.");
+  if (menuSelection === "profile") {
+    await sendReply(socket, chatId, isGroup, message, await renderPersonalProfile(profile));
     return;
   }
-  if (menuSelection === "transcribe_audio") {
-    await saveConversationState(conversationKey, {
-      interaction_mode: "feature",
-      pending_action: "transcribe_audio",
-    });
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "Claro! Envia a mensagem de áudio que queres transcrever.",
-    );
+  if (menuSelection === "status") {
+    await sendReply(socket, chatId, isGroup, message, await getSystemStatus());
     return;
   }
-  if (menuSelection === "create_sticker") {
-    await saveConversationState(conversationKey, {
-      interaction_mode: "feature",
-      pending_action: "create_sticker",
-    });
-    await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
-    return;
-  }
-  if (menuSelection === "download_video") {
-    await saveConversationState(conversationKey, {
-      interaction_mode: "feature",
-      pending_action: "download_video",
-    });
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "Envia um link HTTPS público de YouTube, Vimeo ou TikTok. Não consigo aceder a conteúdo privado, autenticado ou pago.",
-    );
+  if (menuSelection === "ping") {
+    await sendReply(socket, chatId, isGroup, message, getPingResult(process.hrtime.bigint()));
     return;
   }
   if (menuSelection === "help") {
@@ -706,11 +598,123 @@ async function handleReadyUser(
     return;
   }
 
+  const directFeatureCommands: Record<string, Exclude<PendingAction, null>> = {
+    "!transcrever": "transcribe_audio",
+    "!audio": "transcribe_audio",
+    "!sticker": "create_sticker",
+    "!video": "download_video",
+  };
+  const directVideoPayload = text?.trim().match(/^!video\s+(.+)$/i)?.[1];
+  const directAction = directVideoPayload
+    ? "download_video"
+    : normalizedText ? directFeatureCommands[normalizedText] : undefined;
+  const featureActions: Partial<Record<MenuAction, Exclude<PendingAction, null>>> = {
+    summarize_text: "summarize_text",
+    summarize_conversation: "summarize_conversation",
+    translate: "translate",
+    web_search: "web_search",
+    programming: "programming",
+    transcribe_audio: "transcribe_audio",
+    create_sticker: "create_sticker",
+    download_video: "download_video",
+    calculator: "calculator",
+    tasks: "tasks",
+    reminders: "reminders",
+  };
+  const selectedFeature: Exclude<PendingAction, null> | undefined =
+    directAction ?? (menuSelection ? featureActions[menuSelection] : undefined);
+  if (selectedFeature) {
+    const capabilities = await getFeatureCapabilities(userJid);
+    const unavailable =
+      ((selectedFeature === "summarize_text" || selectedFeature === "summarize_conversation" || selectedFeature === "translate" || selectedFeature === "web_search" || selectedFeature === "programming" || selectedFeature === "transcribe_audio") && !capabilities.geminiConfigured) ||
+      (selectedFeature === "download_video" && !capabilities.videoDownload) ||
+      ((selectedFeature === "tasks" || selectedFeature === "reminders") && !capabilities.productivityStorage);
+    if (unavailable) {
+      await sendReply(socket, chatId, isGroup, message, "Esta funcionalidade está indisponível neste momento.");
+      return;
+    }
+    await saveConversationState(conversationKey, {
+      interaction_mode: "feature",
+      current_menu: null,
+      pending_action: selectedFeature,
+    });
+    const selectedMediaIsAlreadyPresent =
+      (selectedFeature === "download_video" && Boolean(directVideoPayload)) ||
+      (selectedFeature === "create_sticker" && Boolean(content?.imageMessage)) ||
+      (selectedFeature === "transcribe_audio" && Boolean(content?.audioMessage));
+    if (selectedMediaIsAlreadyPresent) {
+      await handleActiveFeature(selectedFeature, {
+        socket,
+        chatId,
+        userJid,
+        isGroup,
+        message,
+        text: directVideoPayload ?? text,
+        conversationKey,
+        sendReply: (replyText) => sendReply(socket, chatId, isGroup, message, replyText),
+      });
+      return;
+    }
+    const prompts: Record<Exclude<PendingAction, null>, string> = {
+      calculator: "Calculadora activa. Envia uma expressão matemática. Exemplo: 3 + 4.",
+      tasks: "Gestão de tarefas activa. Podes criar, listar, concluir ou cancelar uma tarefa.",
+      reminders: "Lembretes activos. Diz o que queres lembrar e quando.",
+      translate: "Tradução activa. Envia o texto e o idioma de destino.",
+      summarize_text: "Resumo activo. Envia o texto que queres resumir.",
+      summarize_conversation: "Vou resumir o contexto da conversa com IA que está guardado.",
+      web_search: "Pesquisa activa. Escreve a tua pesquisa.",
+      programming: "Assistente de programação activo. Envia a dúvida ou erro de programação.",
+      transcribe_audio: "Transcrição activa. Envia uma nota de voz.",
+      create_sticker: "Figurinha activa. Envia uma imagem.",
+      download_video: "Download activo. Envia um link HTTPS público suportado.",
+    };
+    await sendReply(socket, chatId, isGroup, message, prompts[selectedFeature]);
+    if (selectedFeature === "summarize_conversation") {
+      try {
+        await sendReply(socket, chatId, isGroup, message, await summarizeConversationWithAI(conversationKey));
+        await recordUsage(userJid, "summarize_conversation");
+      } catch (error) {
+        await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Não consegui resumir a conversa guardada.");
+      } finally {
+        await saveConversationState(conversationKey, { interaction_mode: "navigation", current_menu: null, pending_action: null });
+      }
+    }
+    return;
+  }
+
+  if (state.interaction_mode === "feature") {
+    if (!state.pending_action) {
+      await saveConversationState(conversationKey, {
+        interaction_mode: "navigation",
+        current_menu: null,
+        pending_action: null,
+      });
+      await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
+      return;
+    }
+    await handleActiveFeature(state.pending_action, {
+      socket,
+      chatId,
+      userJid,
+      isGroup,
+      message,
+      text,
+      conversationKey,
+      sendReply: (replyText) => sendReply(socket, chatId, isGroup, message, replyText),
+    });
+    return;
+  }
+
   const explicitFeatureCommand = Boolean(
     normalizedText && /^(?:!sticker|!video(?:\s|$)|!resumir(?:-conversa)?(?:\s|$)|!traduzir(?:\s|$)|!pesquisar(?:\s|$)|!search(?:\s|$)|!tarefa(?:s)?(?:\s|$)|!task(?:s)?(?:\s|$)|!concluir(?:\s|$)|!complete(?:\s|$)|!apagar-tarefa(?:\s|$)|!cancelar-tarefa(?:\s|$)|!cancel-task(?:\s|$)|!lembrete(?:s)?(?:\s|$)|!cancelar-lembrete(?:\s|$)|!calcular(?:\s|$))/.test(normalizedText),
   );
   if (state.interaction_mode === "navigation" && !explicitFeatureCommand) {
-    await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
+    if (state.current_menu) {
+      await sendReply(socket, chatId, isGroup, message, "Não reconheci uma opção desse submenu. Escolhe um dos números apresentados ou usa !menu.");
+      await sendSubmenu(socket, chatId, isGroup, message, userJid, state.current_menu);
+    } else {
+      await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
+    }
     return;
   }
 
@@ -734,106 +738,8 @@ async function handleReadyUser(
     return;
   }
 
-  if (content?.imageMessage && (
-    state.pending_action === "create_sticker" ||
-    /^!sticker\b/i.test(text ?? "")
-  )) {
-    try {
-      const image = Buffer.from(await downloadMediaMessage(message, "buffer", {}, {
-        logger: socket.logger,
-        reuploadRequest: socket.updateMediaMessage,
-      }));
-      const sticker = await createSticker(image);
-      await socket.sendMessage(chatId, { sticker }, isGroup ? { quoted: message } : undefined);
-      await recordUsage(userJid, "create_sticker");
-    } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Não consegui criar a figurinha a partir desta imagem.");
-    } finally {
-      await saveConversationState(conversationKey, { interaction_mode: "navigation", pending_action: null });
-    }
-    return;
-  }
-  if (normalizedText === "!sticker") {
-    await saveConversationState(conversationKey, { interaction_mode: "feature", pending_action: "create_sticker" });
-    await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
-    return;
-  }
-  if (normalizedText === "!video") {
-    await saveConversationState(conversationKey, { interaction_mode: "feature", pending_action: "download_video" });
-    await sendReply(socket, chatId, isGroup, message, "Envia um link HTTPS público suportado. Usa !cancelar para sair desta funcionalidade.");
-    return;
-  }
-
-  if (content?.audioMessage && state.pending_action === "transcribe_audio") {
-    let responseText: string;
-    try {
-      responseText = await transcribeIncomingAudio(socket, message);
-      await recordUsage(userJid, "transcribe_audio");
-      if (state.pending_action === "transcribe_audio") {
-        await saveConversationState(conversationKey, {
-          interaction_mode: "navigation",
-          pending_action: null,
-        });
-      }
-    } catch (error) {
-      responseText =
-        error instanceof AudioSizeLimitError
-          ? "O áudio excede o limite de tamanho permitido."
-          : "Não consegui transcrever esse áudio. Tenta enviar uma nota de voz mais curta ou tenta novamente.";
-      console.error(
-        "Failed to process incoming WhatsApp audio.",
-        error instanceof Error ? error.message : "Unknown error.",
-      );
-    }
-    await sendReply(socket, chatId, isGroup, message, responseText);
-    return;
-  }
-
-  if (state.pending_action === "transcribe_audio") {
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "Ainda aguardo a nota de voz. Envia o áudio ou escreve !cancelar para interromper.",
-    );
-    return;
-  }
-  if (state.pending_action === "create_sticker" && !content?.imageMessage) {
-    await sendReply(socket, chatId, isGroup, message, "Ainda aguardo uma imagem para criar a figurinha. Envia a imagem ou escreve !cancelar.");
-    return;
-  }
-
-  const videoUrl = getVideoUrl(text);
-  if (videoUrl || state.pending_action === "download_video") {
-    if (!videoUrl) {
-      await sendReply(socket, chatId, isGroup, message, "Ainda aguardo um link HTTPS público suportado. Escreve !cancelar para interromper.");
-      return;
-    }
-    try {
-      await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
-      const video = await downloadPublicVideo(videoUrl);
-      await socket.sendMessage(chatId, {
-        video: video.buffer,
-        mimetype: "video/mp4",
-        caption: "◈ AXIOM SENTINEL · vídeo preparado",
-      }, isGroup ? { quoted: message } : undefined);
-      await recordUsage(userJid, "download_video");
-    } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `Não consegui descarregar esse vídeo: ${error.message}` : "Não consegui descarregar esse vídeo.");
-    } finally {
-      await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-      if (state.pending_action === "download_video") {
-        await saveConversationState(conversationKey, { interaction_mode: "navigation", pending_action: null });
-      }
-    }
-    return;
-  }
-
   if (!text) return;
-  const toolsFeatureActive =
-    state.interaction_mode === "feature" && state.pending_action === "tools";
-  if (!toolsFeatureActive && /^(?:!resumir-conversa|resume(?:-me)?\s+(?:a\s+)?(?:esta\s+|nossa\s+)?conversa|faz\s+um\s+resumo\s+(?:da\s+)?conversa)$/i.test(text.trim())) {
+  if (/^(?:!resumir-conversa|resume(?:-me)?\s+(?:a\s+)?(?:esta\s+|nossa\s+)?conversa|faz\s+um\s+resumo\s+(?:da\s+)?conversa)$/i.test(text.trim())) {
     try {
       const summary = await summarizeConversationWithAI(conversationKey);
       await recordUsage(userJid, "summarize_conversation");
@@ -887,7 +793,7 @@ async function handleReadyUser(
     await sendReply(socket, chatId, isGroup, message, calculation);
     return;
   }
-  const searchQuery = toolsFeatureActive ? undefined : getWebSearchQuery(text);
+  const searchQuery = getWebSearchQuery(text);
   if (searchQuery) {
     try {
       await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
@@ -901,7 +807,7 @@ async function handleReadyUser(
     }
     return;
   }
-  const aiTask = toolsFeatureActive ? undefined : getRequestedAiTask(text);
+  const aiTask = getRequestedAiTask(text);
   if (aiTask) {
     try {
       const result = await runAiTask(aiTask.task, aiTask.input);
@@ -917,9 +823,7 @@ async function handleReadyUser(
     chatId,
     isGroup,
     message,
-    state.interaction_mode === "feature" && state.pending_action === "tools"
-      ? "Esta área aceita cálculos, tarefas e lembretes. Usa !menu para regressar ou escolhe outra funcionalidade."
-      : "Não reconheci uma acção desta funcionalidade. Usa !menu para escolher outra.",
+    "Não reconheci uma acção disponível. Usa !menu para voltar à navegação.",
   );
 }
 
@@ -953,15 +857,21 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
 
     if (globalCommand === "menu") {
       const conversationKey = getConversationKey(chatId, userJid);
-      const state = await getConversationState(conversationKey);
-      await clearPendingOperation(conversationKey, state);
+      await saveConversationState(conversationKey, {
+        interaction_mode: "navigation",
+        current_menu: null,
+        pending_action: null,
+      });
       await sendMainMenu(socket, chatId, isGroup, message, name, userJid);
       return;
     }
     if (requestedSection) {
       const conversationKey = getConversationKey(chatId, userJid);
-      const state = await getConversationState(conversationKey);
-      await clearPendingOperation(conversationKey, state);
+      await saveConversationState(conversationKey, {
+        interaction_mode: "navigation",
+        current_menu: requestedSection,
+        pending_action: null,
+      });
       await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
       return;
     }
@@ -985,6 +895,9 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
           interaction_mode: globalCommand === "exit" || state.interaction_mode === "feature"
             ? "navigation"
             : state.interaction_mode,
+          current_menu: globalCommand === "exit" || state.interaction_mode === "feature"
+            ? null
+            : state.current_menu,
           pending_action: null,
           ...(globalCommand === "exit" ? { clearGeminiHistory: true } : {}),
         });
