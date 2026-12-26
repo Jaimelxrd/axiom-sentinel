@@ -3,6 +3,7 @@ import test from "node:test";
 import { CONVERSATIONAL_PERSONALITY_INSTRUCTIONS } from "../dist/services/personality.service.js";
 import { IDENTITY_SEPARATION_INSTRUCTIONS } from "../dist/services/identity.service.js";
 import { buildChatSystemInstruction } from "../dist/services/ai.service.js";
+import { validateFinalUserText } from "../dist/services/ai.service.js";
 
 test("conversation policy supports contextual humour without canned replies", () => {
   const policy = CONVERSATIONAL_PERSONALITY_INSTRUCTIONS;
@@ -49,4 +50,10 @@ test("natural scenarios all use the central personality policy without fixed rep
   }
   assert.doesNotMatch(buildChatSystemInstruction(scenarios[2]), /CONTEXTO VERIFICADO SOBRE O CRIADOR/);
   assert.doesNotMatch(buildChatSystemInstruction(scenarios[3]), /CONTEXTO VERIFICADO SOBRE O CRIADOR/);
+});
+
+test("final response validation blocks exposed reasoning markers", () => {
+  assert.equal(validateFinalUserText("<think>private chain</think> answer"), "Não posso partilhar instruções internas. Posso ajudar com outra coisa.");
+  assert.equal(validateFinalUserText("Analysis: hidden reasoning"), "Não posso partilhar instruções internas. Posso ajudar com outra coisa.");
+  assert.equal(validateFinalUserText("Resposta final clara."), "Resposta final clara.");
 });

@@ -11,6 +11,8 @@ import {
   renderBotReply,
   renderHelp,
   renderMainMenu,
+  parseMenuCommand,
+  parseGlobalCommand,
   type MenuSection,
 } from "../commands/command.handler.js";
 import {
@@ -28,6 +30,7 @@ import {
   MAX_TRANSCRIPTION_AUDIO_BYTES,
   chatWithAI,
   routeUserText,
+  summarizeConversationWithAI,
   transcribeAudio,
   type UserTextDecision,
 } from "../services/ai.service.js";
@@ -98,9 +101,7 @@ function getMenuSelection(message: WAMessage): MenuSelection | undefined {
     menu_section_ai: "section_ai",
     menu_section_media: "section_media",
     menu_section_tools: "section_tools",
-    menu_section_status: "section_status",
-    menu_section_profile: "section_profile",
-    menu_section_owner: "section_owner",
+    menu_section_account: "section_account",
     menu_chat: "chat",
     menu_transcribe_audio: "transcribe_audio",
     menu_download_video: "download_video",
@@ -118,18 +119,11 @@ function getNumberedMenuSelection(text: string | undefined): MenuSelection | und
     "1": "section_ai",
     "2": "section_media",
     "3": "section_tools",
-    "4": "section_status",
-    "5": "section_profile",
+    "4": "section_account",
+    "5": "section_account",
     "6": "help",
   };
   return text ? numberedSelections[text.trim()] : undefined;
-}
-
-function getMenuSection(text: string | undefined): MenuSection | undefined {
-  const normalized = text?.trim().toLowerCase();
-  const match = normalized?.match(/^!menu\s+(ai|media|tools|status|profile|perfil|owner)$/);
-  if (!match) return undefined;
-  return match[1] === "perfil" ? "profile" : match[1] as MenuSection;
 }
 
 function getWebSearchQuery(text: string | undefined): string | undefined {
@@ -286,16 +280,6 @@ async function sendSubmenu(
   section: MenuSection,
 ): Promise<void> {
   const capabilities = await getFeatureCapabilities(userJid);
-  if (section === "owner" && !capabilities.owner) {
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "Sem autorização. OWNER CONTROL exige o JID do proprietário configurado.",
-    );
-    return;
-  }
   await sendReply(
     socket,
     chatId,
@@ -303,6 +287,18 @@ async function sendSubmenu(
     message,
     renderSubmenu(section, capabilities),
   );
+}
+
+async function clearPendingOperation(
+  conversationKey: string,
+  state: Awaited<ReturnType<typeof getConversationState>>,
+): Promise<Awaited<ReturnType<typeof getConversationState>>> {
+  if (!state.pending_action) return state;
+  await saveConversationState(conversationKey, {
+    interaction_mode: state.interaction_mode,
+    pending_action: null,
+  });
+  return { ...state, pending_action: null };
 }
 
 async function downloadAudioWithinLimit(
@@ -508,8 +504,9 @@ async function handleReadyUser(
   const conversationKey = getConversationKey(chatId, userJid);
   let state = await getConversationState(conversationKey);
   const normalizedText = text?.trim().toLowerCase();
+  const globalCommand = parseGlobalCommand(text);
 
-  if (normalizedText === "!sair") {
+  if (globalCommand === "exit") {
     if (state.interaction_mode === "chat") {
       await saveConversationState(conversationKey, {
         interaction_mode: "navigation",
@@ -536,33 +533,39 @@ async function handleReadyUser(
     return;
   }
 
-  if (normalizedText === "!menu") {
+  if (globalCommand === "menu") {
+    state = await clearPendingOperation(conversationKey, state);
     await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
     return;
   }
-  const requestedSection = getMenuSection(text);
+  const requestedSection = parseMenuCommand(text);
   if (requestedSection) {
+    state = await clearPendingOperation(conversationKey, state);
     await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
     return;
   }
-  if (normalizedText === "!ajuda" || normalizedText === "!help") {
+  if (/^!menu\s+\S+/i.test(text ?? "")) {
+    await sendReply(socket, chatId, isGroup, message, "Não reconheci essa categoria. Usa !menu ai, !menu media, !menu tools ou !menu account.");
+    return;
+  }
+  if (globalCommand === "help") {
     const capabilities = await getFeatureCapabilities(userJid);
     await sendReply(socket, chatId, isGroup, message, renderHelp(displayName, capabilities));
     return;
   }
-  if (normalizedText === "!status") {
+  if (globalCommand === "status") {
     await sendReply(socket, chatId, isGroup, message, await getSystemStatus());
     return;
   }
-  if (normalizedText === "!ping") {
+  if (globalCommand === "ping") {
     await sendReply(socket, chatId, isGroup, message, getPingResult(process.hrtime.bigint()));
     return;
   }
-  if (normalizedText === "!perfil") {
+  if (globalCommand === "profile") {
     await sendReply(socket, chatId, isGroup, message, await renderPersonalProfile(profile));
     return;
   }
-  if (normalizedText === "!owner" || normalizedText === "!admin") {
+  if (globalCommand === "owner") {
     const capabilities = await getFeatureCapabilities(userJid);
     if (!capabilities.owner) {
       await sendReply(socket, chatId, isGroup, message, "Sem autorização. Esta operação exige o JID do proprietário configurado em BOT_OWNER_JID.");
@@ -571,7 +574,7 @@ async function handleReadyUser(
     await sendReply(socket, chatId, isGroup, message, await getOwnerDashboard());
     return;
   }
-  if (normalizedText === "!cancelar") {
+  if (globalCommand === "cancel") {
     if (state.pending_action) {
       await saveConversationState(conversationKey, {
         interaction_mode: state.interaction_mode,
@@ -603,6 +606,7 @@ async function handleReadyUser(
     getMenuSelection(message) ?? getNumberedMenuSelection(text);
 
   if (menuSelection?.startsWith("section_")) {
+    state = await clearPendingOperation(conversationKey, state);
     await sendSubmenu(
       socket,
       chatId,
@@ -786,6 +790,16 @@ async function handleReadyUser(
   }
 
   if (!text) return;
+  if (/^(?:!resumir-conversa|resume(?:-me)?\s+(?:a\s+)?(?:esta\s+|nossa\s+)?conversa|faz\s+um\s+resumo\s+(?:da\s+)?conversa)$/i.test(text.trim())) {
+    try {
+      const summary = await summarizeConversationWithAI(conversationKey);
+      await recordUsage(userJid, "summarize_conversation");
+      await sendReply(socket, chatId, isGroup, message, summary);
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `Não consegui resumir a conversa: ${error.message}` : "Não consegui resumir a conversa agora.");
+    }
+    return;
+  }
   const taskRequest = parseTaskRequest(text);
   if (taskRequest) {
     try {
@@ -927,6 +941,60 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
 
   console.log("Incoming WhatsApp message received.");
   const profile = await getUserProfile(userJid);
+  const readyProfile = profile?.onboarding_state === "ready" && Boolean(profile.display_name);
+  if (!readyProfile) {
+    const globalCommand = parseGlobalCommand(text);
+    const requestedSection = parseMenuCommand(text);
+    const name = profile?.display_name ?? "";
+
+    if (globalCommand === "menu") {
+      const conversationKey = getConversationKey(chatId, userJid);
+      const state = await getConversationState(conversationKey);
+      await clearPendingOperation(conversationKey, state);
+      await sendMainMenu(socket, chatId, isGroup, message, name, userJid);
+      return;
+    }
+    if (requestedSection) {
+      const conversationKey = getConversationKey(chatId, userJid);
+      const state = await getConversationState(conversationKey);
+      await clearPendingOperation(conversationKey, state);
+      await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
+      return;
+    }
+    if (globalCommand === "help") {
+      await sendReply(socket, chatId, isGroup, message, renderHelp(name, await getFeatureCapabilities(userJid)));
+      return;
+    }
+    if (globalCommand === "status") {
+      await sendReply(socket, chatId, isGroup, message, await getSystemStatus());
+      return;
+    }
+    if (globalCommand === "ping") {
+      await sendReply(socket, chatId, isGroup, message, getPingResult(process.hrtime.bigint()));
+      return;
+    }
+    if (globalCommand === "exit" || globalCommand === "cancel") {
+      const conversationKey = getConversationKey(chatId, userJid);
+      const state = await getConversationState(conversationKey);
+      if (state.interaction_mode === "chat" || state.pending_action) {
+        await saveConversationState(conversationKey, {
+          interaction_mode: globalCommand === "exit" ? "navigation" : state.interaction_mode,
+          pending_action: null,
+          ...(globalCommand === "exit" ? { clearGeminiHistory: true } : {}),
+        });
+        await sendReply(socket, chatId, isGroup, message, globalCommand === "exit"
+          ? "Saíste do modo de conversa com IA."
+          : "Operação cancelada.");
+      } else {
+        await sendReply(socket, chatId, isGroup, message, "Não há uma conversa ou operação activa para terminar.");
+      }
+      return;
+    }
+    if (globalCommand === "profile") {
+      await sendReply(socket, chatId, isGroup, message, "Termina primeiro a configuração do teu perfil e depois usa !perfil.");
+      return;
+    }
+  }
   if (!profile) {
     await startOnboardingInPrivate(socket, chatId, userJid, message);
     return;

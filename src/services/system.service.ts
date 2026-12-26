@@ -1,4 +1,5 @@
-import { isProductivityStorageAvailable } from "../database/productivity.repository.js";
+import { getProductivityStorageStatus } from "../database/productivity.repository.js";
+import { getGeminiAvailability } from "./gemini-health.service.js";
 
 let whatsappConnected = false;
 const startedAt = Date.now();
@@ -17,22 +18,33 @@ function formatUptime(seconds: number): string {
 }
 
 export async function getSystemStatus(owner = false): Promise<string> {
-  const databaseReady = await isProductivityStorageAvailable();
-  const geminiConfigured = Boolean(process.env.GEMINI_API_KEY?.trim());
+  const databaseStatus = await getProductivityStorageStatus();
+  const gemini = getGeminiAvailability();
   const uptimeSeconds = Math.max(0, Math.floor((Date.now() - startedAt) / 1_000));
+  const geminiLabel = {
+    not_configured: "não configurado",
+    not_tested: "configurado · ainda não testado",
+    available: `última chamada bem-sucedida às ${gemini.checkedAt?.toLocaleTimeString("pt-MZ")}`,
+    unavailable: `indisponível · última chamada falhou às ${gemini.checkedAt?.toLocaleTimeString("pt-MZ")}`,
+  }[gemini.status];
+  const databaseLabel = {
+    not_configured: "não configurado",
+    available: "disponível · ligação e tabelas verificadas",
+    schema_missing: "configurado · tabelas de produtividade em falta",
+    unavailable: "configurado · ligação ou permissões indisponíveis",
+  }[databaseStatus];
   const lines = [
-    "◈ SYSTEM STATUS",
+    "◈ ESTADO DO SISTEMA",
     "",
-    `WhatsApp: ${whatsappConnected ? "ligado" : "desligado"}`,
-    `Gemini: ${geminiConfigured ? "configurado (API não testada nesta consulta)" : "sem configuração"}`,
-    `Supabase: ${databaseReady ? "ligado; esquema de produtividade disponível" : "indisponível ou migração em falta"}`,
-    `Uptime: ${formatUptime(uptimeSeconds)}`,
+    `WhatsApp: ${whatsappConnected ? "ligado · conexão confirmada" : "desligado"}`,
+    `Gemini: ${geminiLabel}`,
+    `Dados: ${databaseLabel}`,
   ];
   if (owner) {
     lines.push(
       "",
-      "Diagnóstico: estado de configuração verificado; nenhuma credencial é apresentada.",
-      `Modelo Gemini configurado: ${process.env.GEMINI_MODEL?.trim() || "modelo predefinido"}`,
+      `Tempo activo: ${formatUptime(uptimeSeconds)}`,
+      "Diagnóstico: sem credenciais ou dados individuais nesta resposta.",
     );
   }
   return lines.join("\n");

@@ -6,6 +6,7 @@ import {
 import { getDeveloperContextForQuery } from "../data/developer-profile.js";
 import { IDENTITY_SEPARATION_INSTRUCTIONS } from "./identity.service.js";
 import { CONVERSATIONAL_PERSONALITY_INSTRUCTIONS } from "./personality.service.js";
+import { recordGeminiResult } from "./gemini-health.service.js";
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
@@ -27,6 +28,17 @@ const SUPPORTED_AUDIO_MIME_TYPES = new Set([
   "audio/webm",
 ]);
 
+export function validateFinalUserText(
+  text: string | undefined,
+  fallback = "Não posso partilhar instruções internas. Posso ajudar com outra coisa.",
+): string {
+  const value = text?.trim();
+  if (!value) return fallback;
+  const internalContent =
+    /<\/?think(?:ing)?\b|\bchain[\s-]+of[\s-]+thought\b|\bthinking process\b|^\s*(?:analysis|racioc[ií]nio interno|pensamento interno)\s*:/im;
+  return internalContent.test(value) ? fallback : value;
+}
+
 type ThinkingLevel = "low" | "medium" | "high";
 
 export type UserTextMode = "awaiting_name" | "ready";
@@ -42,6 +54,17 @@ export type UserTextDecision =
   | { intent: "unknown"; reply: string };
 
 let client: GoogleGenAI | undefined;
+
+async function trackGeminiRequest<T>(request: Promise<T>): Promise<T> {
+  try {
+    const result = await request;
+    recordGeminiResult(true);
+    return result;
+  } catch (error) {
+    recordGeminiResult(false);
+    throw error;
+  }
+}
 
 function getClient(): GoogleGenAI {
   const apiKey = process.env.GEMINI_API_KEY?.trim();
@@ -77,9 +100,7 @@ export function parseUserTextDecision(
   output: string,
   mode: UserTextMode,
 ): UserTextDecision {
-  const jsonStart = output.indexOf("{");
-  const jsonEnd = output.lastIndexOf("}");
-  if (jsonStart < 0 || jsonEnd <= jsonStart) {
+  if (!output.trim().startsWith("{") || !output.trim().endsWith("}")) {
     return mode === "awaiting_name"
       ? {
           intent: "name_invalid",
@@ -93,7 +114,7 @@ export function parseUserTextDecision(
 
   let value: unknown;
   try {
-    value = JSON.parse(output.slice(jsonStart, jsonEnd + 1));
+    value = JSON.parse(output);
   } catch {
     return mode === "awaiting_name"
       ? {
@@ -112,12 +133,14 @@ export function parseUserTextDecision(
 
   const decision = value as Record<string, unknown>;
   const intent = decision.intent;
-  const reply = typeof decision.reply === "string" ? decision.reply.trim() : "";
+  const reply = typeof decision.reply === "string"
+    ? validateFinalUserText(decision.reply, "Não consegui validar essa resposta. Tenta reformular o pedido.")
+    : "";
 
   if (mode === "awaiting_name") {
     const preferredName =
       typeof decision.preferredName === "string"
-        ? decision.preferredName.trim().replace(/\s+/g, " ")
+        ? validateFinalUserText(decision.preferredName.trim().replace(/\s+/g, " "), "")
         : "";
     if (
       intent === "name_valid" &&
@@ -182,10 +205,9 @@ function getUserTextSystemInstruction(
     "Pedidos de ajuda ou para mostrar opções usam a intenção menu.",
     "Se a pessoa quiser conversar ou fizer uma pergunta, usa chat e responde de forma útil, directa e concisa. Essa resposta inicia o modo de conversa.",
     developerContext,
-    "Se pedir transcrição, usa transcribe_audio e pede o envio de uma nota de voz numa frase curta.",
-    "Se pedir download ou processamento, usa a intenção correspondente e informa cordialmente que ainda está em desenvolvimento.",
+    "Se pedir transcrição, usa transcribe_audio e pede uma nota de voz. Se pedir um sticker, usa media_processing e pede a imagem quando necessário. Se pedir um download, usa download_video e pede o link suportado quando necessário.",
+    "As capacidades existentes incluem conversa, resumo de texto, tradução, pesquisa, transcrição, stickers, downloads públicos condicionais, calculadora, tarefas e lembretes. A aplicação verifica dependências e disponibilidade; nunca inventes uma função nem declares uma capacidade indisponível sem evidência.",
     "Se a escolha estiver ambígua ou for inválida, usa unknown e pergunta o que a pessoa pretende, mencionando !menu.",
-    "Nunca digas que download de vídeo ou processamento multimédia já funciona: essas opções ainda estão em desenvolvimento.",
     "Responde apenas com um objecto JSON válido e sem markdown. Exemplos: {\"intent\":\"chat\",\"reply\":\"...\"}; {\"intent\":\"transcribe_audio\",\"reply\":\"...\"}; {\"intent\":\"unknown\",\"reply\":\"...\"}.",
   ].join(" ");
 }
@@ -229,7 +251,7 @@ export async function routeUserText(
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
   const startedAt = performance.now();
-  const interaction = await getClient()
+  const interaction = await trackGeminiRequest(getClient()
     .interactions.create({
       model,
       store: mode === "ready",
@@ -244,7 +266,7 @@ export async function routeUserText(
       console.info(
         `Gemini message validation duration: ${Math.round(performance.now() - startedAt)} ms.`,
       );
-    });
+    }));
 
   const output = interaction.output_text?.trim();
   if (!output) {
@@ -287,7 +309,7 @@ export async function chatWithAI(
   }
 
   const startedAt = performance.now();
-  const interaction = await getClient()
+  const interaction = await trackGeminiRequest(getClient()
     .interactions.create({
       model,
       store: true,
@@ -305,7 +327,7 @@ export async function chatWithAI(
       console.info(
         `Gemini chat response duration: ${Math.round(performance.now() - startedAt)} ms.`,
       );
-    });
+    }));
 
   if (interaction.id) {
     try {
@@ -316,8 +338,10 @@ export async function chatWithAI(
   }
 
   return (
-    interaction.output_text?.trim() ||
-    "Não consegui gerar uma resposta. Podes tentar reformular a pergunta?"
+    validateFinalUserText(
+      interaction.output_text,
+      "Não consegui gerar uma resposta. Podes tentar reformular a pergunta?",
+    )
   );
 }
 
@@ -340,7 +364,7 @@ export async function runAiTask(task: AiTask, text: string): Promise<string> {
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  const interaction = await getClient().interactions.create(
+  const interaction = await trackGeminiRequest(getClient().interactions.create(
     {
       model,
       store: false,
@@ -353,8 +377,44 @@ export async function runAiTask(task: AiTask, text: string): Promise<string> {
       input,
     },
     { timeout_ms: TEXT_REQUEST_TIMEOUT_MS, retries: { strategy: "none" } },
+  ));
+  return validateFinalUserText(
+    interaction.output_text,
+    "Não consegui completar essa tarefa. Tenta reformular o pedido.",
   );
-  return interaction.output_text?.trim() || "Não consegui completar essa tarefa. Tenta reformular o pedido.";
+}
+
+export async function summarizeConversationWithAI(conversationKey: string): Promise<string> {
+  let previousInteractionId: string | null;
+  try {
+    previousInteractionId = await getPreviousInteractionId(conversationKey);
+  } catch (error) {
+    console.warn("Não foi possível recuperar o contexto desta conversa.", error);
+    return "Não consegui aceder ao contexto desta conversa agora.";
+  }
+  if (!previousInteractionId) {
+    return "Ainda não há conversa com IA guardada para resumir. Entra em Conversação com IA e conversa comigo primeiro.";
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const interaction = await trackGeminiRequest(getClient().interactions.create(
+    {
+      model,
+      store: false,
+      previous_interaction_id: previousInteractionId,
+      system_instruction: [
+        IDENTITY_SEPARATION_INSTRUCTIONS,
+        "Resume apenas as mensagens desta conversa que estão no contexto anterior. Não inventes conteúdo nem digas que viste mensagens fora do contexto recebido.",
+      ].join(" "),
+      generation_config: getModelThinkingConfig(model),
+      input: "Resume a conversa anterior em português. Usa tópicos curtos e inclui decisões ou tarefas mencionadas, se existirem.",
+    },
+    { timeout_ms: TEXT_REQUEST_TIMEOUT_MS, retries: { strategy: "none" } },
+  ));
+  return validateFinalUserText(
+    interaction.output_text,
+    "Não consegui resumir esta conversa agora.",
+  );
 }
 
 export async function searchWeb(query: string): Promise<string> {
@@ -365,7 +425,7 @@ export async function searchWeb(query: string): Promise<string> {
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  const interaction = await getClient().interactions.create(
+  const interaction = await trackGeminiRequest(getClient().interactions.create(
     {
       model,
       store: false,
@@ -378,7 +438,7 @@ export async function searchWeb(query: string): Promise<string> {
       input,
     },
     { timeout_ms: TEXT_REQUEST_TIMEOUT_MS, retries: { strategy: "none" } },
-  );
+  ));
 
   const sources = new Map<string, string>();
   for (const step of interaction.steps ?? []) {
@@ -392,7 +452,10 @@ export async function searchWeb(query: string): Promise<string> {
     }
   }
 
-  const answer = interaction.output_text?.trim() || "Não encontrei uma resposta útil para essa pesquisa.";
+  const answer = validateFinalUserText(
+    interaction.output_text,
+    "Não encontrei uma resposta útil para essa pesquisa.",
+  );
   if (sources.size === 0) {
     return `${answer}\n\nNão foram devolvidas citações verificáveis pela pesquisa.`;
   }
@@ -428,7 +491,7 @@ export async function transcribeAudio(
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  const interaction = await getClient().interactions.create(
+  const interaction = await trackGeminiRequest(getClient().interactions.create(
     {
       model,
       store: false,
@@ -448,9 +511,9 @@ export async function transcribeAudio(
       timeout_ms: AUDIO_REQUEST_TIMEOUT_MS,
       retries: { strategy: "none" },
     },
-  );
+  ));
 
-  const transcript = interaction.output_text?.trim();
+  const transcript = validateFinalUserText(interaction.output_text, "");
   if (!transcript) {
     throw new Error("Gemini returned an empty transcription.");
   }

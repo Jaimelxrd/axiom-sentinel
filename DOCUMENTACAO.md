@@ -434,9 +434,9 @@ O projecto será considerado concluído quando:
 
 ## Menu e comandos
 
-O menu agrupa capacidades activas em AI Intelligence, Media Lab, Smart Tools, System Status, My Profile e Owner Control. Abre submenus com !menu ai, !menu media, !menu tools, !menu status, !menu profile e !menu owner (JID autorizado). O menu principal nao inclui assinatura de autoria; apenas !ajuda mostra a linha discreta de autoria. Respostas comuns usam moldura sem assinatura.
+O menu principal tem quatro áreas: Inteligência, Multimédia, Ferramentas e Conta. Abre-as com !menu ai, !menu media, !menu tools e !menu account. A Conta contém !perfil, !status e !ping. O menu principal não inclui detalhes técnicos nem assinatura de autoria; a autoria discreta aparece apenas em !ajuda.
 
-Comandos globais: !menu, !ajuda, !cancelar, !sair, !status, !ping, !perfil e !owner. !sair limpa o historico persistido Gemini. Atalhos numericos ainda podem abrir categorias principais, mas pedidos em linguagem natural continuam aceites.
+Comandos globais: !menu, !menu ai, !menu media, !menu tools, !menu account, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !sair limpa o histórico persistido Gemini; abrir outro menu cancela uma espera de mídia pendente. Atalhos numéricos são opcionais e pedidos em linguagem natural continuam aceites.
 
 ## Funcionalidades e estado real
 

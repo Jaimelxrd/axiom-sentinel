@@ -1,41 +1,81 @@
 import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
 import type { FeatureCapabilities } from "../services/capabilities.service.js";
 
-export type MenuSection = "ai" | "media" | "tools" | "status" | "profile" | "owner";
+export type MenuSection = "ai" | "media" | "tools" | "account";
+export type GlobalCommand = "menu" | "help" | "cancel" | "exit" | "status" | "ping" | "profile" | "owner";
+
+export function parseGlobalCommand(text: string | undefined): GlobalCommand | undefined {
+  const normalized = text?.normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim().toLowerCase();
+  const aliases: Record<string, GlobalCommand> = {
+    "!menu": "menu",
+    "!ajuda": "help",
+    "!ajdua": "help",
+    "!ajud": "help",
+    "!help": "help",
+    "!cancelar": "cancel",
+    "!cancel": "cancel",
+    "!sair": "exit",
+    "!status": "status",
+    "!ping": "ping",
+    "!perfil": "profile",
+    "!profile": "profile",
+    "!owner": "owner",
+    "!admin": "owner",
+  };
+  return normalized ? aliases[normalized] : undefined;
+}
+
+export function parseMenuCommand(text: string | undefined): MenuSection | undefined {
+  if (!text) return undefined;
+  const normalized = text
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim()
+    .replace(/\s+/g, " ");
+  const match = normalized.match(/^!menu\s+([a-z]+)$/);
+  if (!match) return undefined;
+
+  const aliases: Record<string, MenuSection> = {
+    ai: "ai",
+    inteligencia: "ai",
+    media: "media",
+    multimedia: "media",
+    tools: "tools",
+    tool: "tools",
+    ferramentas: "tools",
+    account: "account",
+    acount: "account",
+    accout: "account",
+    conta: "account",
+    perfil: "account",
+    profile: "account",
+    status: "account",
+  };
+  return aliases[match[1]!];
+}
 
 export function renderBotReply(text: string): string {
-  const framedLines = text.split(/\r?\n/).map((line) => `┃ ${line}`);
+  const framedLines = text.split(/\r?\n/).map((line) => `│ ${line}`);
   return [
-    "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
-    "┃       ◈ AXIOM SENTINEL ◈",
-    "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
+    "◈ AXIOM SENTINEL",
+    "┌──────────────────────────",
     ...framedLines,
-    "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
-    "",
-    "↩ Para voltar ao menu: !menu",
-    "⏻ Para sair da conversa com IA: !sair",
+    "└──────────────────────────",
+    "↩ !menu · !sair",
   ].join("\n");
 }
 
-function getAvailableSections(capabilities: FeatureCapabilities): MenuSection[] {
-  const sections: MenuSection[] = [];
-  if (capabilities.geminiConfigured) sections.push("ai");
-  if (capabilities.transcription || capabilities.sticker || capabilities.videoDownload) {
-    sections.push("media");
-  }
-  sections.push("tools", "status", "profile");
-  if (capabilities.owner) sections.push("owner");
-  return sections;
+function getAvailableSections(): MenuSection[] {
+  return ["ai", "media", "tools", "account"];
 }
 
 function getSectionTitle(section: MenuSection): string {
   const titles: Record<MenuSection, string> = {
-    ai: "AI INTELLIGENCE",
-    media: "MEDIA LAB",
-    tools: "SMART TOOLS",
-    status: "SYSTEM STATUS",
-    profile: "MY PROFILE",
-    owner: "OWNER CONTROL",
+    ai: "INTELIGÊNCIA",
+    media: "MULTIMÉDIA",
+    tools: "FERRAMENTAS",
+    account: "CONTA",
   };
   return titles[section];
 }
@@ -46,46 +86,40 @@ function getSectionDescription(
 ): string[] {
   switch (section) {
     case "ai":
+      if (!capabilities.geminiConfigured) return ["IA indisponível neste momento."];
       return [
-        "◈ Conversar naturalmente com IA",
-        "◈ Resumir textos que enviares",
-        "◈ Traduzir textos e pedir ajuda com programação",
-        ...(capabilities.webSearchConfigured ? ["◈ Pesquisar na internet com fontes"] : []),
-        "Entrada: !menu ai ou pedido em linguagem natural.",
+        "◈ Conversar: escreve a tua pergunta.",
+        "◈ Texto: ‘resume: texto’. Conversa: !resumir-conversa.",
+        "◈ Tradução: ‘traduz para inglês: texto’. ",
+        ...(capabilities.webSearchConfigured ? ["◈ Pesquisa: ‘pesquisa na internet por …’. "] : []),
       ];
     case "media":
       return [
-        ...(capabilities.transcription ? ["◈ Transcrever notas de voz e áudio"] : []),
-        ...(capabilities.sticker ? ["◈ Criar figurinha a partir de uma imagem"] : []),
-        ...(capabilities.videoDownload ? ["◈ Baixar vídeos públicos de plataformas suportadas"] : []),
-        "Entrada: !menu media, !sticker ou envia o conteúdo pedido.",
+        ...(capabilities.transcription ? ["◈ Transcrição: envia uma nota de voz."] : []),
+        ...(capabilities.sticker ? ["◈ Figurinha: envia !sticker e depois uma imagem."] : []),
+        ...(capabilities.videoDownload ? ["◈ Vídeo: envia !video e um link público suportado."] : []),
+        ...(!capabilities.transcription && !capabilities.sticker && !capabilities.videoDownload
+          ? ["Multimédia indisponível neste momento."]
+          : []),
       ];
     case "tools":
       return [
-        "◈ Calculadora segura, sem executar código arbitrário",
+        "◈ Calculadora: escreve uma expressão ou ‘quanto é 25% de 850?’. ",
         ...(capabilities.productivityStorage
           ? [
-              "◈ Criar e gerir tarefas",
-              "◈ Criar, consultar e cancelar lembretes persistentes",
+              "◈ Tarefa: ‘cria tarefa estudar Java’ ou !tarefas.",
+              "◈ Lembrete: ‘lembra-me amanhã às 9h de estudar’. Consulta com !lembretes.",
             ]
-          : ["◈ Tarefas e lembretes indisponíveis: migração Supabase necessária"]),
-        "Entrada: !menu tools ou descreve o cálculo/tarefa.",
+          : ["Lembretes e tarefas indisponíveis neste momento."]),
       ];
-    case "status":
-      return ["◈ !status — estado dos serviços", "◈ !ping — latência interna"];
-    case "profile":
+    case "account":
       return [
-        "◈ !perfil — nome e data de registo",
+        "◈ Perfil: !perfil.",
+        "◈ Estado dos serviços: !status.",
+        "◈ Latência: !ping.",
         ...(capabilities.productivityStorage
-          ? ["◈ Estatísticas pessoais de utilização"]
+          ? ["Estatísticas pessoais incluídas em !perfil."]
           : []),
-        "Só mostra os dados desta conversa.",
-      ];
-    case "owner":
-      return [
-        "◈ Estatísticas agregadas do sistema",
-        "◈ Diagnóstico e estado dos serviços",
-        "◈ Sem exposição de mensagens ou perfis individuais",
       ];
   }
 }
@@ -95,26 +129,18 @@ export function renderMainMenu(
   capabilities: FeatureCapabilities,
 ): string {
   const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
-  const sections = getAvailableSections(capabilities);
-  const rows = sections.flatMap((section, index) => [
-    `┃ ◈ ${getSectionTitle(section)}`,
-    `┃   ${getSectionDescription(section, capabilities)[0]!.replace(/^◈\s*/, "")}`,
-    `┃   Abrir: !menu ${section}`,
-    ...(index < sections.length - 1 ? ["┃"] : []),
-  ]);
+  const sections = getAvailableSections();
+  const rows = sections.map((section) => `┃ ◈ ${getSectionTitle(section)} · !menu ${section}`);
 
   return [
     "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
     "┃       ◈ AXIOM SENTINEL ◈",
-    "┃       INTELLIGENCE SYSTEM",
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
-    "┃",
     `┃ ${greeting}`,
-    "┃ Escolhe uma área ou escreve naturalmente o que precisas.",
-    "┃",
+    "┃ Escreve naturalmente ou abre uma categoria:",
     ...rows,
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
-    "┃ !menu · !ajuda · !status · !ping",
+    "┃ !ajuda · !status · !ping",
     "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
   ].join("\n");
 }
@@ -123,16 +149,13 @@ export function renderSubmenu(
   section: MenuSection,
   capabilities: FeatureCapabilities,
 ): string {
-  if (section === "owner" && !capabilities.owner) {
-    return "OWNER CONTROL está disponível apenas para o JID configurado como proprietário.";
-  }
   return [
     "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
     `┃ ◈ ${getSectionTitle(section)}`,
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
     ...getSectionDescription(section, capabilities).map((line) => `┃ ${line}`),
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
-    "┃ !menu — regressar ao menu principal",
+    "┃ !menu — voltar",
     "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
   ].join("\n");
 }
@@ -146,7 +169,7 @@ export function renderHelp(
     `*AXIOM SENTINEL — AJUDA${greeting}*`,
     "",
     "• Pede o que precisas em linguagem natural; não tens de memorizar números.",
-    "• Usa !menu ai, !menu media ou !menu tools para abrir uma categoria.",
+    "• Usa !menu ai, !menu media, !menu tools ou !menu account.",
     "• Envia uma nota de voz para transcrever ou uma imagem com !sticker para criar figurinha.",
     "• Usa !menu para regressar, !cancelar para interromper e !sair para terminar a conversa com IA.",
     "• !status mostra serviços; !ping mede o processamento interno.",
@@ -167,10 +190,10 @@ export function buildMainMenuMessage(
   capabilities: FeatureCapabilities,
 ): { interactive: InteractiveMessageOptions } {
   const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
-  const buttonSections = getAvailableSections(capabilities).slice(0, 3);
+  const buttonSections = getAvailableSections().slice(0, 3);
   return {
     interactive: {
-      body: `${greeting} Escolhe uma categoria abaixo ou pede uma tarefa em linguagem natural.`,
+      body: `${greeting} Escolhe uma categoria ou pede o que precisas. Para Conta, escreve !menu account.`,
       footer: "AXIOM SENTINEL",
       nativeFlow: {
         buttons: buttonSections.map((section) => ({

@@ -32,20 +32,34 @@ function requireSupabase() {
   return supabase;
 }
 
-export async function isProductivityStorageAvailable(): Promise<boolean> {
+export type ProductivityStorageStatus =
+  | "not_configured"
+  | "available"
+  | "schema_missing"
+  | "unavailable";
+
+export async function getProductivityStorageStatus(): Promise<ProductivityStorageStatus> {
   const supabase = getSupabaseClient();
-  if (!supabase) return false;
+  if (!supabase) return "not_configured";
 
   try {
-    const [tasks, reminders, events] = await Promise.all([
+    const [profiles, tasks, reminders, events] = await Promise.all([
+      supabase.from("bot_users").select("user_jid").limit(1),
       supabase.from("bot_tasks").select("id").limit(1),
       supabase.from("bot_reminders").select("id").limit(1),
       supabase.from("bot_usage_events").select("id").limit(1),
     ]);
-    return !tasks.error && !reminders.error && !events.error;
+    const error = profiles.error ?? tasks.error ?? reminders.error ?? events.error;
+    if (!error) return "available";
+    if (error.code === "PGRST205" || error.code === "42P01") return "schema_missing";
+    return "unavailable";
   } catch {
-    return false;
+    return "unavailable";
   }
+}
+
+export async function isProductivityStorageAvailable(): Promise<boolean> {
+  return (await getProductivityStorageStatus()) === "available";
 }
 
 export async function createTask(
