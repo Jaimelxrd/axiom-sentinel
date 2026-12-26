@@ -100,6 +100,8 @@ O sistema deverá identificar erros de conexão, processamento, APIs e operaçõ
 
 O bot mantém dois modos por conversa: **navegação** e **conversa com IA**. O modo e uma operação pendente são associados à chave da conversa; em grupos, essa chave inclui o participante, mantendo o estado individual.
 
+As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTINEL e terminam com instruções para voltar ao menu (`!menu`) ou sair da conversa com IA (`!sair`). O menu principal mantém a mesma orientação de navegação.
+
 - No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
 - Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
 - A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.

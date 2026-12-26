@@ -1,5 +1,19 @@
 import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
 
+export function renderBotReply(text: string): string {
+  const framedLines = text.split(/\r?\n/).map((line) => `┃ ${line}`);
+  return [
+    "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
+    "┃       ◈ AXIOM SENTINEL ◈",
+    "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
+    ...framedLines,
+    "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
+    "",
+    "↩ Para voltar ao menu: !menu",
+    "⏻ Para sair da conversa com IA: !sair",
+  ].join("\n");
+}
+
 export function renderMainMenu(displayName?: string): string {
   const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
   return [
@@ -33,7 +47,7 @@ export function renderMainMenu(displayName?: string): string {
     "◈ SYSTEM STATUS: ONLINE",
     "",
     "Escolhe um botão, envia o número ou escreve directamente o que pretendes.",
-    "!menu · menu   !ajuda · ajuda   !cancelar · cancelar operação",
+    "↩ Para voltar ao menu: !menu · Para sair da conversa com IA: !sair",
   ].join("\n");
 }
 

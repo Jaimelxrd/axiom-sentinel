@@ -7,6 +7,7 @@
 } from "@whiskeysockets/baileys";
 import {
   buildMainMenuMessage,
+  renderBotReply,
   renderHelp,
   renderMainMenu,
 } from "../commands/command.handler.js";
@@ -152,11 +153,12 @@ async function sendReply(
   message: WAMessage,
   text: string,
 ): Promise<void> {
+  const formattedText = renderBotReply(text);
   if (isGroup) {
-    await socket.sendMessage(chatId, { text }, { quoted: message });
+    await socket.sendMessage(chatId, { text: formattedText }, { quoted: message });
     return;
   }
-  await socket.sendMessage(chatId, { text });
+  await socket.sendMessage(chatId, { text: formattedText });
 }
 
 async function sendMainMenu(
@@ -257,12 +259,16 @@ async function startOnboardingInPrivate(
   await startUserOnboarding(userJid);
 
   if (!isGroupChat(chatId)) {
-    await socket.sendMessage(chatId, { text: INTRODUCTION_MESSAGE });
+    await socket.sendMessage(chatId, {
+      text: renderBotReply(INTRODUCTION_MESSAGE),
+    });
     return;
   }
 
   try {
-    await socket.sendMessage(userJid, { text: INTRODUCTION_MESSAGE });
+    await socket.sendMessage(userJid, {
+      text: renderBotReply(INTRODUCTION_MESSAGE),
+    });
     await sendReply(
       socket,
       chatId,
@@ -334,14 +340,16 @@ async function handlePendingOnboarding(
 
   if (!text) {
     await socket.sendMessage(chatId, {
-      text: "Como gostarias que eu te chamasse? Podes responder com o teu nome ou uma alcunha curta.",
+      text: renderBotReply(
+        "Como gostarias que eu te chamasse? Podes responder com o teu nome ou uma alcunha curta.",
+      ),
     });
     return;
   }
 
   await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
   await socket.sendMessage(chatId, {
-    text: "Obrigado! Estou a validar como gostarias que te chamasse.",
+    text: renderBotReply("Obrigado! Estou a validar como gostarias que te chamasse."),
   });
 
   let decision: UserTextDecision;
@@ -354,7 +362,9 @@ async function handlePendingOnboarding(
     );
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
     await socket.sendMessage(chatId, {
-      text: "A validação está a demorar. Ainda não guardei o nome; podes enviá-lo novamente daqui a pouco.",
+      text: renderBotReply(
+        "A validação está a demorar. Ainda não guardei o nome; podes enviá-lo novamente daqui a pouco.",
+      ),
     });
     return;
   }
@@ -363,7 +373,7 @@ async function handlePendingOnboarding(
   if (decision.intent === "name_valid") {
     await completeUserOnboarding(userJid, decision.preferredName);
     await socket.sendMessage(chatId, {
-      text: getDecisionReply(decision, decision.preferredName),
+      text: renderBotReply(getDecisionReply(decision, decision.preferredName)),
     });
     await sendMainMenu(
       socket,
@@ -379,7 +389,7 @@ async function handlePendingOnboarding(
     decision.intent === "name_invalid"
       ? decision.reply
       : "Como gostarias que eu te chamasse? Podes indicar o teu nome ou uma alcunha curta.";
-  await socket.sendMessage(chatId, { text: reply });
+  await socket.sendMessage(chatId, { text: renderBotReply(reply) });
 }
 
 async function handleReadyUser(
@@ -679,7 +689,9 @@ async function handleMessageSafely(
     if (chatId && !message.key.fromMe) {
       try {
         await socket.sendMessage(chatId, {
-          text: "Tive uma dificuldade ao processar a mensagem. Tenta novamente daqui a pouco.",
+          text: renderBotReply(
+            "Tive uma dificuldade ao processar a mensagem. Tenta novamente daqui a pouco.",
+          ),
         });
       } catch (sendError) {
         console.error(
