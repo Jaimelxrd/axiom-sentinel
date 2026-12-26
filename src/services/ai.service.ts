@@ -166,13 +166,25 @@ function getUserTextSystemInstruction(
   }
 
   return [
-    `És o assistente Axiom Sentinel e estás a conversar com ${displayName || "a pessoa"}.`,
-    "Classifica cada pedido numa destas intenções: chat, menu, transcribe_audio, download_video, media_processing ou unknown.",
-    "Aceita números de menu: 1 significa chat, 2 transcrever áudio, 3 baixar vídeo, 4 processar áudio/vídeo e 5 mostrar ajuda/menu. !menu e !help significam menu.",
-    "Para uma conversa ou pergunta normal, usa chat e dá uma resposta cordial, útil e concisa em português.",
-    "Usa unknown apenas quando o pedido estiver ambíguo ou não relacionado com as opções; escreve uma resposta cordial e indica !menu.",
+    `És o assistente Axiom Sentinel. A pessoa chama-se ${displayName || "a pessoa"} e está na navegação do bot.`,
+    "Classifica a mensagem numa destas intenções: chat, menu, transcribe_audio, download_video, media_processing ou unknown.",
+    "Não classifiques números nem comandos; a aplicação trata-os localmente.",
+    "Pedidos de ajuda ou para mostrar opções usam a intenção menu.",
+    "Se a pessoa quiser conversar ou fizer uma pergunta, usa chat e responde de forma útil, directa e concisa. Essa resposta inicia o modo de conversa.",
+    "Se pedir transcrição, usa transcribe_audio e pede o envio de uma nota de voz numa frase curta.",
+    "Se pedir download ou processamento, usa a intenção correspondente e informa cordialmente que ainda está em desenvolvimento.",
+    "Se a escolha estiver ambígua ou for inválida, usa unknown e pergunta o que a pessoa pretende, mencionando !menu.",
     "Nunca digas que download de vídeo ou processamento multimédia já funciona: essas opções ainda estão em desenvolvimento.",
-    "Responde apenas com um objecto JSON válido e sem markdown. Exemplos: {\"intent\":\"menu\"}; {\"intent\":\"chat\",\"reply\":\"...\"}; {\"intent\":\"download_video\"}.",
+    "Responde apenas com um objecto JSON válido e sem markdown. Exemplos: {\"intent\":\"chat\",\"reply\":\"...\"}; {\"intent\":\"transcribe_audio\",\"reply\":\"...\"}; {\"intent\":\"unknown\",\"reply\":\"...\"}.",
+  ].join(" ");
+}
+
+function getChatSystemInstruction(displayName?: string): string {
+  return [
+    `És o AXIOM SENTINEL, um assistente pessoal a conversar com ${displayName || "a pessoa"}.`,
+    "Responde directamente ao que a pessoa disser ou perguntar, em português claro e com personalidade tecnológica, cordial e objectiva.",
+    "Ajuda com explicações, programação, traduções, resumos e tarefas. Mantém o contexto da conversa.",
+    "Não mostres o menu depois de cada resposta e não inventes funcionalidades do bot.",
   ].join(" ");
 }
 
@@ -197,15 +209,6 @@ export async function routeUserText(
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  let previousInteractionId: string | null = null;
-  if (mode === "ready") {
-    try {
-      previousInteractionId = await getPreviousInteractionId(conversationKey);
-    } catch (error) {
-      console.warn("Não foi possível recuperar o contexto Supabase.", error);
-    }
-  }
-
   const startedAt = performance.now();
   const interaction = await getClient()
     .interactions.create({
@@ -214,9 +217,6 @@ export async function routeUserText(
       system_instruction: getUserTextSystemInstruction(mode, displayName),
       generation_config: getModelThinkingConfig(model),
       input,
-      ...(previousInteractionId
-        ? { previous_interaction_id: previousInteractionId }
-        : {}),
     }, {
       timeout_ms: TEXT_REQUEST_TIMEOUT_MS,
       retries: { strategy: "none" },
@@ -226,14 +226,6 @@ export async function routeUserText(
         `Gemini message validation duration: ${Math.round(performance.now() - startedAt)} ms.`,
       );
     });
-
-  if (mode === "ready" && interaction.id) {
-    try {
-      await saveInteractionId(conversationKey, interaction.id);
-    } catch (error) {
-      console.warn("Não foi possível guardar o contexto Supabase.", error);
-    }
-  }
 
   const output = interaction.output_text?.trim();
   if (!output) {
@@ -246,7 +238,69 @@ export async function routeUserText(
     };
   }
 
-  return parseUserTextDecision(output, mode);
+  const decision = parseUserTextDecision(output, mode);
+  if (mode === "ready" && decision.intent === "chat" && interaction.id) {
+    try {
+      await saveInteractionId(conversationKey, interaction.id);
+    } catch (error) {
+      console.warn("Não foi possível guardar o contexto Supabase.", error);
+    }
+  }
+  return decision;
+}
+
+export async function chatWithAI(
+  text: string,
+  conversationKey: string,
+  displayName?: string,
+): Promise<string> {
+  const input = text.trim();
+  if (!input) return "Escreve uma pergunta ou diz sobre o que gostarias de conversar.";
+  if (input.length > MAX_INPUT_LENGTH) {
+    return `A mensagem é longa demais. Envia até ${MAX_INPUT_LENGTH} caracteres.`;
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  let previousInteractionId: string | null = null;
+  try {
+    previousInteractionId = await getPreviousInteractionId(conversationKey);
+  } catch (error) {
+    console.warn("Não foi possível recuperar o contexto Supabase.", error);
+  }
+
+  const startedAt = performance.now();
+  const interaction = await getClient()
+    .interactions.create({
+      model,
+      store: true,
+      system_instruction: getChatSystemInstruction(displayName),
+      generation_config: getModelThinkingConfig(model),
+      input,
+      ...(previousInteractionId
+        ? { previous_interaction_id: previousInteractionId }
+        : {}),
+    }, {
+      timeout_ms: TEXT_REQUEST_TIMEOUT_MS,
+      retries: { strategy: "none" },
+    })
+    .finally(() => {
+      console.info(
+        `Gemini chat response duration: ${Math.round(performance.now() - startedAt)} ms.`,
+      );
+    });
+
+  if (interaction.id) {
+    try {
+      await saveInteractionId(conversationKey, interaction.id);
+    } catch (error) {
+      console.warn("Não foi possível guardar o contexto Supabase.", error);
+    }
+  }
+
+  return (
+    interaction.output_text?.trim() ||
+    "Não consegui gerar uma resposta. Podes tentar reformular a pergunta?"
+  );
 }
 
 export function getSupportedAudioMimeType(

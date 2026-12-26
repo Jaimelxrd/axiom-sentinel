@@ -42,7 +42,7 @@ Durante o desenvolvimento, pretende-se aprender:
 | Runtime | Node.js | Executar a aplicação. |
 | Linguagem | TypeScript | Implementar a lógica do sistema. |
 | WhatsApp | Baileys | Receber e enviar mensagens. |
-| Inteligência artificial | Gemini API | Interpretar mensagens e gerar respostas. |
+| Inteligência artificial | Gemini API | Classificar pedidos de navegação e responder durante o modo de conversa. |
 | Base de dados | Supabase | Armazenar dados persistentes. |
 | Processamento multimédia | FFmpeg | Processar áudio e vídeo. |
 | Downloads | yt-dlp | Fazer downloads de conteúdos suportados e autorizados. |
@@ -95,6 +95,17 @@ O sistema deverá permitir armazenar informações necessárias, como configura�
 
 ## RF09 — Tratamento de erros
 O sistema deverá identificar erros de conexão, processamento, APIs e operações externas, evitando que uma falha interrompa toda a aplicação.
+
+## Experiência conversacional
+
+O bot mantém dois modos por conversa: **navegação** e **conversa com IA**. O modo e uma operação pendente são associados à chave da conversa; em grupos, essa chave inclui o participante, mantendo o estado individual.
+
+- No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
+- Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
+- A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
+- `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
+- A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
+- As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.
 
 # 6. Requisitos não funcionais
 

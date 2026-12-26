@@ -5,7 +5,15 @@
   type WASocket,
   type WAMessage,
 } from "@whiskeysockets/baileys";
-import { buildMainMenuMessage, renderMainMenu } from "../commands/command.handler.js";
+import {
+  buildMainMenuMessage,
+  renderHelp,
+  renderMainMenu,
+} from "../commands/command.handler.js";
+import {
+  getConversationState,
+  saveConversationState,
+} from "../database/conversation.repository.js";
 import {
   completeUserOnboarding,
   getUserProfile,
@@ -15,6 +23,7 @@ import {
 import {
   getSupportedAudioMimeType,
   MAX_TRANSCRIPTION_AUDIO_BYTES,
+  chatWithAI,
   routeUserText,
   transcribeAudio,
   type UserTextDecision,
@@ -25,9 +34,17 @@ const GROUP_JID_SUFFIX = "@g.us";
 const processedMessageIds = new Set<string>();
 const userMessageQueues = new Map<string, Promise<void>>();
 const INTRODUCTION_MESSAGE = [
-  "Olá! Sou o Axiom Sentinel, o teu assistente no WhatsApp.",
-  "Antes de começarmos, como gostarias que eu te chamasse?",
-].join("\n\n");
+  "╭━━━━━━━━━━━━━━━━━━━━━━╮",
+  "      ◈ AXIOM SENTINEL ◈",
+  "╰━━━━━━━━━━━━━━━━━━━━━━╯",
+  "",
+  "✦ Sistema inicializado com sucesso.",
+  "",
+  "Olá! Sou o AXIOM SENTINEL, o teu assistente digital.",
+  "Posso responder às tuas perguntas, conversar contigo e ajudar a processar conteúdos.",
+  "",
+  "◆ Como gostarias que eu te chamasse?",
+].join("\n");
 
 class AudioSizeLimitError extends Error {}
 
@@ -77,7 +94,6 @@ function getNumberedMenuSelection(text: string | undefined):
     "2": "transcribe_audio",
     "3": "download_video",
     "4": "process_media",
-    "5": "help",
   };
   return text ? numberedSelections[text.trim()] : undefined;
 }
@@ -272,7 +288,11 @@ function getDecisionReply(
     case "unknown":
       return decision.reply;
     case "name_valid":
-      return `Prazer, ${decision.preferredName}!`;
+      return [
+        `✦ Prazer em conhecer-te, ${decision.preferredName}!`,
+        "A tua sessão está pronta.",
+        "Podes fazer uma pergunta directamente ou escolher uma funcionalidade no menu.",
+      ].join("\n\n");
     case "name_invalid":
       return decision.reply;
   }
@@ -358,10 +378,81 @@ async function handleReadyUser(
 ): Promise<void> {
   const content = normalizeMessageContent(message.message);
   const displayName = profile.display_name ?? "";
+  const conversationKey = getConversationKey(chatId, userJid);
+  let state = await getConversationState(conversationKey);
+  const normalizedText = text?.trim().toLowerCase();
+
+  if (normalizedText === "!sair") {
+    if (state.interaction_mode === "chat") {
+      await saveConversationState(conversationKey, {
+        interaction_mode: "navigation",
+        pending_action: null,
+        clearGeminiHistory: true,
+      });
+      await sendReply(
+        socket,
+        chatId,
+        isGroup,
+        message,
+        "✦ Saíste do modo de conversa com IA. Podes voltar quando quiseres.",
+      );
+      await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    } else {
+      await sendReply(
+        socket,
+        chatId,
+        isGroup,
+        message,
+        "Já estás na navegação. Escolhe uma opção ou envia uma pergunta.",
+      );
+    }
+    return;
+  }
+
+  if (normalizedText === "!menu") {
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    return;
+  }
+  if (normalizedText === "!ajuda" || normalizedText === "!help") {
+    await sendReply(socket, chatId, isGroup, message, renderHelp(displayName));
+    return;
+  }
+  if (normalizedText === "!cancelar") {
+    if (state.pending_action) {
+      await saveConversationState(conversationKey, {
+        interaction_mode: state.interaction_mode,
+        pending_action: null,
+      });
+      state = { ...state, pending_action: null };
+      await sendReply(
+        socket,
+        chatId,
+        isGroup,
+        message,
+        state.interaction_mode === "chat"
+          ? "✓ Operação cancelada. Continuamos na conversa com IA."
+          : "✓ Operação cancelada. Continuamos na navegação.",
+      );
+    } else {
+      await sendReply(
+        socket,
+        chatId,
+        isGroup,
+        message,
+        "Não há nenhuma operação pendente para cancelar.",
+      );
+    }
+    return;
+  }
+
   const menuSelection =
     getMenuSelection(message) ?? getNumberedMenuSelection(text);
 
   if (menuSelection === "chat") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: "chat",
+      pending_action: null,
+    });
     await sendReply(
       socket,
       chatId,
@@ -372,6 +463,10 @@ async function handleReadyUser(
     return;
   }
   if (menuSelection === "transcribe_audio") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: state.interaction_mode,
+      pending_action: "transcribe_audio",
+    });
     await sendReply(
       socket,
       chatId,
@@ -399,15 +494,16 @@ async function handleReadyUser(
     return;
   }
 
-  if (text && /^(?:!menu|!help|menu)$/i.test(text.trim())) {
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
-    return;
-  }
-
   if (content?.audioMessage) {
     let responseText: string;
     try {
       responseText = await transcribeIncomingAudio(socket, message);
+      if (state.pending_action === "transcribe_audio") {
+        await saveConversationState(conversationKey, {
+          interaction_mode: state.interaction_mode,
+          pending_action: null,
+        });
+      }
     } catch (error) {
       responseText =
         error instanceof AudioSizeLimitError
@@ -419,6 +515,17 @@ async function handleReadyUser(
       );
     }
     await sendReply(socket, chatId, isGroup, message, responseText);
+    return;
+  }
+
+  if (state.pending_action === "transcribe_audio") {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      "Ainda aguardo a nota de voz. Envia o áudio ou escreve !cancelar para interromper.",
+    );
     return;
   }
 
@@ -437,23 +544,32 @@ async function handleReadyUser(
   if (!text) return;
   await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
   let responseText: string;
-  let menuOnly = false;
-  let showMenuAfterReply = false;
   try {
-    const decision = await routeUserText(
-      text,
-      "ready",
-      getConversationKey(chatId, userJid),
-      displayName,
-    );
-    if (decision.intent === "menu") {
-      menuOnly = true;
-      responseText = "";
+    if (state.interaction_mode === "chat") {
+      responseText = await chatWithAI(text, conversationKey, displayName);
     } else {
+      const decision = await routeUserText(
+        text,
+        "ready",
+        conversationKey,
+        displayName,
+      );
+      if (decision.intent === "chat") {
+        await saveConversationState(conversationKey, {
+          interaction_mode: "chat",
+          pending_action: null,
+        });
+      } else if (decision.intent === "transcribe_audio") {
+        await saveConversationState(conversationKey, {
+          interaction_mode: "navigation",
+          pending_action: "transcribe_audio",
+        });
+      } else if (decision.intent === "menu") {
+        await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+        await sendMainMenu(socket, chatId, isGroup, message, displayName);
+        return;
+      }
       responseText = getDecisionReply(decision, displayName);
-      showMenuAfterReply =
-        decision.intent === "download_video" ||
-        decision.intent === "media_processing";
     }
   } catch (error) {
     console.error(
@@ -464,14 +580,7 @@ async function handleReadyUser(
       "A resposta está a demorar mais do que o esperado. Tenta enviar a mensagem novamente daqui a pouco.";
   }
   await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-  if (menuOnly) {
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
-    return;
-  }
   await sendReply(socket, chatId, isGroup, message, responseText);
-  if (showMenuAfterReply) {
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
-  }
 }
 
 async function handleMessage(socket: WASocket, message: WAMessage): Promise<void> {

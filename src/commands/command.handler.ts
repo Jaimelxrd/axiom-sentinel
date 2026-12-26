@@ -1,17 +1,48 @@
 import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
 
 export function renderMainMenu(displayName?: string): string {
+  const greeting = displayName ? `Olá, ${displayName}!` : "Olá!";
+  return [
+    "╭━━━━━━━━━━━━━━━━━━━━━━━━━━╮",
+    "       ◈ AXIOM SENTINEL ◈",
+    "╰━━━━━━━━━━━━━━━━━━━━━━━━━━╯",
+    "",
+    `✧ ${greeting}`,
+    "▸ Como posso ajudar-te hoje?",
+    "",
+    "┏━━〔 ◈ MAIN MENU 〕━━━━━━━━┓",
+    "┃ 「01」 ◉ INTELIGÊNCIA ARTIFICIAL",
+    "┃       Conversa livre; termina com !sair.",
+    "┃",
+    "┃ 「02」 ◉ TRANSCRIÇÃO DE ÁUDIO",
+    "┃       Envia uma nota de voz.",
+    "┃",
+    "┃ 「03」 ◉ VIDEO DOWNLOADER",
+    "┃       EM DESENVOLVIMENTO",
+    "┃",
+    "┃ 「04」 ◉ MEDIA TOOLS",
+    "┃       EM DESENVOLVIMENTO",
+    "┗━━━━━━━━━━━━━━━━━━━━━━━━━━┛",
+    "",
+    "◈ SYSTEM STATUS: ONLINE",
+    "",
+    "Escolhe um botão, envia o número ou escreve directamente o que pretendes.",
+    "!menu · menu   !ajuda · ajuda   !cancelar · cancelar operação",
+  ].join("\n");
+}
+
+export function renderHelp(displayName?: string): string {
   const greeting = displayName ? `, ${displayName}` : "";
   return [
-    `*AXIOM SENTINEL — MENU${greeting}*`,
+    `*AXIOM SENTINEL — AJUDA${greeting}*`,
     "",
-    "1. Conversar com a IA — disponível",
-    "2. Transcrever áudio — disponível; envia uma nota de voz",
-    "3. Baixar vídeo por link — em desenvolvimento",
-    "4. Processar áudio e vídeo — em desenvolvimento",
-    "5. Ajuda e menu — disponível",
+    "• Envia uma pergunta para conversar com a IA.",
+    "• Escolhe Transcrever áudio e envia uma nota de voz.",
+    "• Escreve !menu para abrir as opções.",
+    "• Escreve !cancelar para cancelar uma operação pendente.",
+    "• Escreve !sair para terminar o modo de conversa com IA.",
     "",
-    "Envia o número, descreve o que pretendes ou escreve !menu para ver as opções.",
+    "Download de vídeo e ferramentas multimédia estão em desenvolvimento.",
   ].join("\n");
 }
 
