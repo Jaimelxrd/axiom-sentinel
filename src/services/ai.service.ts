@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+﻿import { GoogleGenAI } from "@google/genai";
 import {
   getPreviousInteractionId,
   saveInteractionId,
@@ -7,7 +7,8 @@ import {
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
 export const MAX_TRANSCRIPTION_AUDIO_BYTES = 15 * 1024 * 1024;
-
+const DEFAULT_THINKING_LEVEL = "low";
+const SUPPORTED_THINKING_LEVELS = new Set(["low", "medium", "high"]);
 const SUPPORTED_AUDIO_MIME_TYPES = new Set([
   "audio/aac",
   "audio/flac",
@@ -21,6 +22,8 @@ const SUPPORTED_AUDIO_MIME_TYPES = new Set([
   "audio/webm",
 ]);
 
+type ThinkingLevel = "low" | "medium" | "high";
+
 let client: GoogleGenAI | undefined;
 
 function getClient(): GoogleGenAI {
@@ -31,6 +34,17 @@ function getClient(): GoogleGenAI {
 
   client ??= new GoogleGenAI({ apiKey });
   return client;
+}
+
+function getThinkingLevel(): ThinkingLevel {
+  const thinkingLevel =
+    process.env.GEMINI_THINKING_LEVEL?.trim().toLowerCase() ||
+    DEFAULT_THINKING_LEVEL;
+  if (!SUPPORTED_THINKING_LEVELS.has(thinkingLevel)) {
+    throw new Error("GEMINI_THINKING_LEVEL must be low, medium, or high.");
+  }
+
+  return thinkingLevel as ThinkingLevel;
 }
 
 export async function generateAIResponse(
@@ -55,13 +69,25 @@ export async function generateAIResponse(
     }
   }
 
-  const interaction = await getClient().interactions.create({
-    model,
-    input,
-    ...(previousInteractionId
-      ? { previous_interaction_id: previousInteractionId }
-      : {}),
-  });
+  const modelId = model.split("/").at(-1)?.toLowerCase() ?? model.toLowerCase();
+  const supportsThinkingLevel = modelId.startsWith("gemini-3");
+  const startedAt = performance.now();
+  const interaction = await getClient()
+    .interactions.create({
+      model,
+      generation_config: supportsThinkingLevel
+        ? { thinking_level: getThinkingLevel() }
+        : undefined,
+      input,
+      ...(previousInteractionId
+        ? { previous_interaction_id: previousInteractionId }
+        : {}),
+    })
+    .finally(() => {
+      console.info(
+        `Gemini text request duration: ${Math.round(performance.now() - startedAt)} ms.`,
+      );
+    });
 
   const response = interaction.output_text?.trim();
   if (!response) {
