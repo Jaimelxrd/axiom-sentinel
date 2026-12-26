@@ -62,6 +62,26 @@ function getMenuSelection(message: WAMessage):
   return response.id ? menuSelections[response.id] : undefined;
 }
 
+function getNumberedMenuSelection(text: string | undefined):
+  | "chat"
+  | "transcribe_audio"
+  | "download_video"
+  | "process_media"
+  | "help"
+  | undefined {
+  const numberedSelections: Record<
+    string,
+    "chat" | "transcribe_audio" | "download_video" | "process_media" | "help"
+  > = {
+    "1": "chat",
+    "2": "transcribe_audio",
+    "3": "download_video",
+    "4": "process_media",
+    "5": "help",
+  };
+  return text ? numberedSelections[text.trim()] : undefined;
+}
+
 function rememberMessage(messageId: string): void {
   processedMessageIds.add(messageId);
   if (processedMessageIds.size <= MAX_REMEMBERED_MESSAGES) return;
@@ -338,7 +358,8 @@ async function handleReadyUser(
 ): Promise<void> {
   const content = normalizeMessageContent(message.message);
   const displayName = profile.display_name ?? "";
-  const menuSelection = getMenuSelection(message);
+  const menuSelection =
+    getMenuSelection(message) ?? getNumberedMenuSelection(text);
 
   if (menuSelection === "chat") {
     await sendReply(
@@ -346,7 +367,7 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      "Perfeito! Escreve a tua pergunta ou diz sobre o que gostarias de conversar.",
+      `Claro${displayName ? `, ${displayName}` : ""}! Sobre o que gostarias de conversar?`,
     );
     return;
   }
@@ -378,7 +399,7 @@ async function handleReadyUser(
     return;
   }
 
-  if (text && /^(?:!menu|!help|menu|5)$/i.test(text.trim())) {
+  if (text && /^(?:!menu|!help|menu)$/i.test(text.trim())) {
     await sendMainMenu(socket, chatId, isGroup, message, displayName);
     return;
   }
