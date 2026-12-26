@@ -104,8 +104,8 @@ As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTIN
 
 - No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
 - Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
-- A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
-- A opção 5 informa que os jogos serão adicionados futuramente; a opção 6 apresenta instruções de ajuda.
+- Conversa livre activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
+- `!ajuda` apresenta instruções e a autoria discreta; jogos ainda não são anunciados como disponíveis.
 - Quando perguntarem quem desenvolveu o bot, a IA identifica Jaimelxrd como criador e partilha o perfil `https://github.com/Jaimelxrd`, sem acrescentar factos biográficos não fornecidos.
 - O contexto profissional do criador fica centralizado em `src/data/developer-profile.ts`; o Gemini recebe apenas as secções relevantes quando a mensagem se refere ao criador, reduzindo contexto desnecessário.
 - A identidade do criador é separada da identidade do utilizador. O nome de apresentação não autentica o proprietário, e perguntas sobre a identidade do próprio utilizador usam apenas dados do seu perfil individual.
@@ -113,7 +113,7 @@ As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTIN
 - O projecto ainda não tem autenticação de proprietário por JID nem funcionalidades administrativas; um nome ou alegação no chat não concede privilégios.
 - `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
 - A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
-- As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.
+- O menu oculta downloads enquanto yt-dlp e FFmpeg não estiverem instalados. Figurinhas usam `sharp`; notas de voz usam Gemini.
 
 # 6. Requisitos não funcionais
 
