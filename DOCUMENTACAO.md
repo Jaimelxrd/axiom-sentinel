@@ -108,6 +108,9 @@ As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTIN
 - A opção 5 informa que os jogos serão adicionados futuramente; a opção 6 apresenta instruções de ajuda.
 - Quando perguntarem quem desenvolveu o bot, a IA identifica Jaimelxrd como criador e partilha o perfil `https://github.com/Jaimelxrd`, sem acrescentar factos biográficos não fornecidos.
 - O contexto profissional do criador fica centralizado em `src/data/developer-profile.ts`; o Gemini recebe apenas as secções relevantes quando a mensagem se refere ao criador, reduzindo contexto desnecessário.
+- A identidade do criador é separada da identidade do utilizador. O nome de apresentação não autentica o proprietário, e perguntas sobre a identidade do próprio utilizador usam apenas dados do seu perfil individual.
+- Perguntas directas sobre a identidade do bot e do criador recebem respostas locais determinísticas. O nome de apresentação não é incluído no prompt Gemini; a política de separação de identidades é incluída em cada chamada de texto.
+- O projecto ainda não tem autenticação de proprietário por JID nem funcionalidades administrativas; um nome ou alegação no chat não concede privilégios.
 - `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
 - A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
 - As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.

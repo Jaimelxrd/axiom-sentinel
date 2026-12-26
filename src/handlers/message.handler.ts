@@ -29,6 +29,7 @@ import {
   transcribeAudio,
   type UserTextDecision,
 } from "../services/ai.service.js";
+import { getIdentityQuestionReply } from "../services/identity.service.js";
 
 const MAX_REMEMBERED_MESSAGES = 5_000;
 const GROUP_JID_SUFFIX = "@g.us";
@@ -473,6 +474,12 @@ async function handleReadyUser(
   const menuSelection =
     getMenuSelection(message) ?? getNumberedMenuSelection(text);
 
+  const identityReply = getIdentityQuestionReply(text, displayName || null);
+  if (identityReply) {
+    await sendReply(socket, chatId, isGroup, message, identityReply);
+    return;
+  }
+
   if (menuSelection === "chat") {
     await saveConversationState(conversationKey, {
       interaction_mode: "chat",
@@ -587,13 +594,12 @@ async function handleReadyUser(
   let responseText: string;
   try {
     if (state.interaction_mode === "chat") {
-      responseText = await chatWithAI(text, conversationKey, displayName);
+      responseText = await chatWithAI(text, conversationKey);
     } else {
       const decision = await routeUserText(
         text,
         "ready",
         conversationKey,
-        displayName,
       );
       if (decision.intent === "chat") {
         await saveConversationState(conversationKey, {

@@ -225,7 +225,7 @@ export function getDeveloperContextForQuery(query: string): string | undefined {
     .map((topic) => formatSection(topic));
 
   const context = [
-    "CONTEXTO VERIFICADO SOBRE O CRIADOR DO BOT (Jaime Fernando Nhacumba). Usa-o apenas se a pergunta se referir a Jaime ou ao criador/desenvolvedor do bot. Não digas que és Jaime; és o AXIOM SENTINEL. Não inventes factos, clientes, credenciais ou níveis de domínio.",
+    "CONTEXTO VERIFICADO SOBRE O CRIADOR DO BOT (Jaime Fernando Nhacumba). O utilizador actual é uma pessoa separada e não é automaticamente Jaime, mesmo que tenha escolhido esse nome. Usa estes dados apenas se a pergunta se referir ao criador/desenvolvedor. Fala de Jaime na terceira pessoa, não digas que és Jaime e não atribuas estes dados ao utilizador. Não inventes factos, clientes, credenciais ou níveis de domínio.",
     ...selectedContext,
     "Nunca menciones o ano académico. Só partilha localização quando for directamente relevante. Trata objectivos como intenções e não como realizações. Não afirmes que projectos estão concluídos, publicados ou em produção sem confirmação.",
   ];
