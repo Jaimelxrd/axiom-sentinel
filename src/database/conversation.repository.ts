@@ -8,8 +8,8 @@ interface ConversationRow {
   updated_at: string;
 }
 
-export type InteractionMode = "navigation" | "chat";
-export type PendingAction = "transcribe_audio" | "create_sticker" | "download_video" | null;
+export type InteractionMode = "navigation" | "chat" | "feature";
+export type PendingAction = "transcribe_audio" | "create_sticker" | "download_video" | "tools" | null;
 
 export interface ConversationState {
   interaction_mode: InteractionMode;

@@ -436,7 +436,7 @@ O projecto será considerado concluído quando:
 
 O menu principal tem quatro áreas: Inteligência, Multimédia, Ferramentas e Conta. Abre-as com !menu ai, !menu media, !menu tools e !menu account. A Conta contém !perfil, !status e !ping. O menu principal não inclui detalhes técnicos nem assinatura de autoria; a autoria discreta aparece apenas em !ajuda.
 
-Comandos globais: !menu, !menu ai, !menu media, !menu tools, !menu account, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !sair limpa o histórico persistido Gemini; abrir outro menu cancela uma espera de mídia pendente. Atalhos numéricos são opcionais e pedidos em linguagem natural continuam aceites.
+Comandos globais: !menu, !menu ai, !menu media, !menu tools, !menu account, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !menu regressa sempre a NAVIGATION; !sair limpa tambem o historico Gemini. A conversa livre requer !conversar. Texto comum em NAVIGATION apenas apresenta o menu e nunca e enviado ao Gemini. !menu tools activa FEATURE_ACTIVE, restrito a calculadora, tarefas e lembretes. Transcricao, figurinha e video exigem seleccao explicita por !transcrever, !sticker ou !video.
 
 ## Funcionalidades e estado real
 
@@ -445,15 +445,17 @@ Comandos globais: !menu, !menu ai, !menu media, !menu tools, !menu account, !aju
 - Figurinhas: conversao de imagem para WebP 512x512 por sharp, limite de entrada 20 MB e saida 1 MB.
 - Downloads: so aparecem quando yt-dlp e FFmpeg podem executar. Aceita HTTPS em YouTube, Vimeo e TikTok; sem cookies, playlists, sessao privada ou paywall; limite de 10 minutos e 50 MiB. Estes binarios nao existem no ambiente local auditado, por isso a opcao esta oculta.
 - Tarefas e lembretes: exigem a migracao Supabase. Tarefas podem ser criadas/listadas/concluidas/canceladas; lembretes podem ser criados/listados/cancelados por ID. Edicao por linguagem natural ainda nao esta implementada.
-- Owner Control: exige correspondencia exacta com BOT_OWNER_JID; mostra contagens agregadas e diagnostico sem dados individuais. Reinicio remoto nao e suportado.
+- Owner Control: exige correspondencia exacta com OWNER_JID; mostra contagens agregadas e diagnostico sem dados individuais. Reinicio remoto nao e suportado.
 - Perfil: mostra nome/data e contagens pessoais quando o esquema esta activo. Preferencias e historico detalhado nao estao implementados.
 
 ## Variaveis de ambiente novas
 
-BOT_OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH definem caminhos opcionais; DEFAULT_TIMEZONE define o fuso IANA (por omissao Africa/Maputo). As variaveis Gemini e Supabase existentes mantem-se. Nunca copiar credenciais para .env.example.
+OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH definem caminhos opcionais; DEFAULT_TIMEZONE define o fuso IANA (por omissao Africa/Maputo). As variaveis Gemini e Supabase existentes mantem-se. Nunca copiar credenciais para .env.example.
 
 ## Migracao e deploy
 
+
+A migracao supabase/migrations/20261226200000_add_feature_interaction_mode.sql permite navigation/chat/feature e pending_action tools. Foi criada localmente e nao aplicada em producao.
 A migracao supabase/migrations/20261226180000_add_productivity_and_usage.sql cria tabelas de tarefas, lembretes e utilizacao com RLS, indices e permissoes service_role, e amplia a constraint de estados de conversa. Foi criada localmente e NAO aplicada a producao. Aplicar apenas depois de rever a ligacao e o dry-run.
 
 O scheduler de lembretes vive no processo Baileys e consulta a base a cada 30 segundos. Se o processo for suspenso/desligado, os avisos atrasam ate voltar; um worker sempre activo e necessario para entrega pontual. Baileys grava a sessao em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estrategia segura de credenciais. Nao foi encontrada configuracao de deploy concreta neste repositorio.

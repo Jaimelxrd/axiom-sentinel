@@ -35,7 +35,7 @@ import {
   type UserTextDecision,
 } from "../services/ai.service.js";
 import { getIdentityQuestionReply } from "../services/identity.service.js";
-import { getFeatureCapabilities } from "../services/capabilities.service.js";
+import { getFeatureCapabilities, isConfiguredOwner } from "../services/capabilities.service.js";
 import { calculateRequest } from "../services/calculator.service.js";
 import { runAiTask, searchWeb } from "../services/ai.service.js";
 import { createSticker } from "../services/sticker.service.js";
@@ -63,7 +63,7 @@ const INTRODUCTION_MESSAGE = [
   "✦ Sistema inicializado com sucesso.",
   "",
   "Olá! Sou o AXIOM SENTINEL, o teu assistente digital.",
-  "Posso responder às tuas perguntas, conversar contigo e ajudar a processar conteúdos.",
+  "Escolhe uma funcionalidade no menu para começar. A conversa livre só fica activa depois de escolheres Conversar com IA.",
   "",
   "◆ Como gostarias que eu te chamasse?",
 ].join("\n");
@@ -173,9 +173,6 @@ function getRequestedAiTask(text: string | undefined):
 function getVideoUrl(text: string | undefined): string | undefined {
   if (!text) return undefined;
   if (/^!video\s+/i.test(text)) return text.replace(/^!video\s+/i, "").trim();
-  if (/\b(baixa|descarrega|download)\b/i.test(text)) {
-    return text.match(/https:\/\/\S+/i)?.[0]?.replace(/[),.;]+$/, "");
-  }
   return undefined;
 }
 
@@ -218,6 +215,10 @@ async function sendReply(
   message: WAMessage,
   text: string,
 ): Promise<void> {
+  const senderJid = getUserJid(message, chatId, isGroup);
+  if (senderJid && isConfiguredOwner(senderJid) && !/\bsenhor\b/i.test(text.slice(0, 100))) {
+    text = `Senhor, ${text}`;
+  }
   const formattedText = renderBotReply(text);
   if (isGroup) {
     await socket.sendMessage(chatId, { text: formattedText }, { quoted: message });
@@ -234,9 +235,10 @@ async function sendMainMenu(
   displayName: string,
   userJid: string,
 ): Promise<void> {
+  const greetingName = isConfiguredOwner(userJid) ? "Senhor" : displayName;
   const capabilities = await getFeatureCapabilities(userJid);
-  const menuMessage = buildMainMenuMessage(displayName, capabilities);
-  const textMenu = renderMainMenu(displayName, capabilities);
+  const menuMessage = buildMainMenuMessage(greetingName, capabilities);
+  const textMenu = renderMainMenu(greetingName, capabilities);
   let sentText: WAMessage | undefined;
   if (isGroup && message) {
     sentText = await socket.sendMessage(
@@ -501,46 +503,41 @@ async function handleReadyUser(
 ): Promise<void> {
   const content = normalizeMessageContent(message.message);
   const displayName = profile.display_name ?? "";
+  const ownerAuthenticated = isConfiguredOwner(userJid);
+  const greetingName = ownerAuthenticated ? "Senhor" : displayName;
   const conversationKey = getConversationKey(chatId, userJid);
   let state = await getConversationState(conversationKey);
   const normalizedText = text?.trim().toLowerCase();
   const globalCommand = parseGlobalCommand(text);
 
   if (globalCommand === "exit") {
-    if (state.interaction_mode === "chat") {
-      await saveConversationState(conversationKey, {
-        interaction_mode: "navigation",
-        pending_action: null,
-        clearGeminiHistory: true,
-      });
-      await sendReply(
-        socket,
-        chatId,
-        isGroup,
-        message,
-        "✦ Saíste do modo de conversa com IA. Podes voltar quando quiseres.",
-      );
-      await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
-    } else {
-      await sendReply(
-        socket,
-        chatId,
-        isGroup,
-        message,
-        "Já estás na navegação. Escolhe uma opção ou envia uma pergunta.",
-      );
-    }
+    await saveConversationState(conversationKey, {
+      interaction_mode: "navigation",
+      pending_action: null,
+      clearGeminiHistory: true,
+    });
+    await sendReply(socket, chatId, isGroup, message, "✦ Sessão encerrada. Escolhe uma funcionalidade no menu quando quiseres continuar.");
+    await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
     return;
   }
 
   if (globalCommand === "menu") {
-    state = await clearPendingOperation(conversationKey, state);
-    await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
+    await saveConversationState(conversationKey, {
+      interaction_mode: "navigation",
+      pending_action: null,
+      clearGeminiHistory: state.interaction_mode === "chat",
+    });
+    await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
     return;
   }
   const requestedSection = parseMenuCommand(text);
   if (requestedSection) {
-    state = await clearPendingOperation(conversationKey, state);
+    const nextMode = requestedSection === "tools" ? "feature" : "navigation";
+    await saveConversationState(conversationKey, {
+      interaction_mode: nextMode,
+      pending_action: requestedSection === "tools" ? "tools" : null,
+      clearGeminiHistory: state.interaction_mode === "chat",
+    });
     await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
     return;
   }
@@ -550,7 +547,7 @@ async function handleReadyUser(
   }
   if (globalCommand === "help") {
     const capabilities = await getFeatureCapabilities(userJid);
-    await sendReply(socket, chatId, isGroup, message, renderHelp(displayName, capabilities));
+    await sendReply(socket, chatId, isGroup, message, renderHelp(ownerAuthenticated ? undefined : displayName, capabilities));
     return;
   }
   if (globalCommand === "status") {
@@ -568,19 +565,21 @@ async function handleReadyUser(
   if (globalCommand === "owner") {
     const capabilities = await getFeatureCapabilities(userJid);
     if (!capabilities.owner) {
-      await sendReply(socket, chatId, isGroup, message, "Sem autorização. Esta operação exige o JID do proprietário configurado em BOT_OWNER_JID.");
+      await sendReply(socket, chatId, isGroup, message, "Sem autorização para executar este comando.");
       return;
     }
     await sendReply(socket, chatId, isGroup, message, await getOwnerDashboard());
     return;
   }
   if (globalCommand === "cancel") {
-    if (state.pending_action) {
+    if (state.pending_action || state.interaction_mode === "feature") {
       await saveConversationState(conversationKey, {
-        interaction_mode: state.interaction_mode,
+        interaction_mode: state.interaction_mode === "feature" ? "navigation" : state.interaction_mode,
         pending_action: null,
       });
-      state = { ...state, pending_action: null };
+      state = state.interaction_mode === "feature"
+        ? { ...state, interaction_mode: "navigation", pending_action: null }
+        : { ...state, pending_action: null };
       await sendReply(
         socket,
         chatId,
@@ -588,7 +587,7 @@ async function handleReadyUser(
         message,
         state.interaction_mode === "chat"
           ? "✓ Operação cancelada. Continuamos na conversa com IA."
-          : "✓ Operação cancelada. Continuamos na navegação.",
+          : "✓ Operação cancelada. Voltaste à navegação.",
       );
     } else {
       await sendReply(
@@ -606,21 +605,35 @@ async function handleReadyUser(
     getMenuSelection(message) ?? getNumberedMenuSelection(text);
 
   if (menuSelection?.startsWith("section_")) {
-    state = await clearPendingOperation(conversationKey, state);
+    const section = menuSelection.slice("section_".length) as MenuSection;
+    await saveConversationState(conversationKey, {
+      interaction_mode: section === "tools" ? "feature" : "navigation",
+      pending_action: section === "tools" ? "tools" : null,
+      clearGeminiHistory: state.interaction_mode === "chat",
+    });
     await sendSubmenu(
       socket,
       chatId,
       isGroup,
       message,
       userJid,
-      menuSelection.slice("section_".length) as MenuSection,
+      section,
     );
     return;
   }
 
-  const identityReply = getIdentityQuestionReply(text, displayName || null);
-  if (identityReply) {
-    await sendReply(socket, chatId, isGroup, message, identityReply);
+  if (normalizedText === "!conversar" || normalizedText === "!ia") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: "chat",
+      pending_action: null,
+    });
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      `Claro${greetingName ? `, ${greetingName}` : ""}. A conversa com IA está activa. Escreve !sair para terminar.`,
+    );
     return;
   }
 
@@ -634,13 +647,21 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      `Claro${displayName ? `, ${displayName}` : ""}! Sobre o que gostarias de conversar? Para sair da conversa com IA, escreve !sair.`,
+      `Claro${greetingName ? `, ${greetingName}` : ""}. A conversa com IA está activa. Escreve !sair para terminar.`,
     );
+    return;
+  }
+  if (normalizedText === "!transcrever" || normalizedText === "!audio") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: "feature",
+      pending_action: "transcribe_audio",
+    });
+    await sendReply(socket, chatId, isGroup, message, "Envia a nota de voz que queres transcrever. Usa !cancelar para sair desta funcionalidade.");
     return;
   }
   if (menuSelection === "transcribe_audio") {
     await saveConversationState(conversationKey, {
-      interaction_mode: state.interaction_mode,
+      interaction_mode: "feature",
       pending_action: "transcribe_audio",
     });
     await sendReply(
@@ -654,7 +675,7 @@ async function handleReadyUser(
   }
   if (menuSelection === "create_sticker") {
     await saveConversationState(conversationKey, {
-      interaction_mode: state.interaction_mode,
+      interaction_mode: "feature",
       pending_action: "create_sticker",
     });
     await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
@@ -662,7 +683,7 @@ async function handleReadyUser(
   }
   if (menuSelection === "download_video") {
     await saveConversationState(conversationKey, {
-      interaction_mode: state.interaction_mode,
+      interaction_mode: "feature",
       pending_action: "download_video",
     });
     await sendReply(
@@ -680,15 +701,42 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      renderHelp(displayName, await getFeatureCapabilities(userJid)),
+      renderHelp(ownerAuthenticated ? undefined : displayName, await getFeatureCapabilities(userJid)),
     );
+    return;
+  }
+
+  const explicitFeatureCommand = Boolean(
+    normalizedText && /^(?:!sticker|!video(?:\s|$)|!resumir(?:-conversa)?(?:\s|$)|!traduzir(?:\s|$)|!pesquisar(?:\s|$)|!search(?:\s|$)|!tarefa(?:s)?(?:\s|$)|!task(?:s)?(?:\s|$)|!concluir(?:\s|$)|!complete(?:\s|$)|!apagar-tarefa(?:\s|$)|!cancelar-tarefa(?:\s|$)|!cancel-task(?:\s|$)|!lembrete(?:s)?(?:\s|$)|!cancelar-lembrete(?:\s|$)|!calcular(?:\s|$))/.test(normalizedText),
+  );
+  if (state.interaction_mode === "navigation" && !explicitFeatureCommand) {
+    await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
+    return;
+  }
+
+  const identityReply = getIdentityQuestionReply(text, greetingName || null);
+  if (identityReply && state.interaction_mode === "chat") {
+    await sendReply(socket, chatId, isGroup, message, identityReply);
+    return;
+  }
+
+  if (state.interaction_mode === "chat") {
+    if (!text) return;
+    await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
+    try {
+      await sendReply(socket, chatId, isGroup, message, await chatWithAI(text, conversationKey, ownerAuthenticated));
+    } catch (error) {
+      console.error("Gemini conversation request failed.", error instanceof Error ? error.message : "Unknown error.");
+      await sendReply(socket, chatId, isGroup, message, "A IA está indisponível neste momento. Tenta novamente mais tarde.");
+    } finally {
+      await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+    }
     return;
   }
 
   if (content?.imageMessage && (
     state.pending_action === "create_sticker" ||
-    /^!sticker\b/i.test(text ?? "") ||
-    /figurinha|sticker/i.test(text ?? "")
+    /^!sticker\b/i.test(text ?? "")
   )) {
     try {
       const image = Buffer.from(await downloadMediaMessage(message, "buffer", {}, {
@@ -701,24 +749,29 @@ async function handleReadyUser(
     } catch (error) {
       await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Não consegui criar a figurinha a partir desta imagem.");
     } finally {
-      await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: null });
+      await saveConversationState(conversationKey, { interaction_mode: "navigation", pending_action: null });
     }
     return;
   }
   if (normalizedText === "!sticker") {
-    await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: "create_sticker" });
+    await saveConversationState(conversationKey, { interaction_mode: "feature", pending_action: "create_sticker" });
     await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
     return;
   }
+  if (normalizedText === "!video") {
+    await saveConversationState(conversationKey, { interaction_mode: "feature", pending_action: "download_video" });
+    await sendReply(socket, chatId, isGroup, message, "Envia um link HTTPS público suportado. Usa !cancelar para sair desta funcionalidade.");
+    return;
+  }
 
-  if (content?.audioMessage) {
+  if (content?.audioMessage && state.pending_action === "transcribe_audio") {
     let responseText: string;
     try {
       responseText = await transcribeIncomingAudio(socket, message);
       await recordUsage(userJid, "transcribe_audio");
       if (state.pending_action === "transcribe_audio") {
         await saveConversationState(conversationKey, {
-          interaction_mode: state.interaction_mode,
+          interaction_mode: "navigation",
           pending_action: null,
         });
       }
@@ -771,26 +824,16 @@ async function handleReadyUser(
     } finally {
       await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
       if (state.pending_action === "download_video") {
-        await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: null });
+        await saveConversationState(conversationKey, { interaction_mode: "navigation", pending_action: null });
       }
     }
     return;
   }
 
-  if (content?.videoMessage) {
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "O processamento e download de vídeos ainda estão em desenvolvimento.",
-    );
-      await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
-    return;
-  }
-
   if (!text) return;
-  if (/^(?:!resumir-conversa|resume(?:-me)?\s+(?:a\s+)?(?:esta\s+|nossa\s+)?conversa|faz\s+um\s+resumo\s+(?:da\s+)?conversa)$/i.test(text.trim())) {
+  const toolsFeatureActive =
+    state.interaction_mode === "feature" && state.pending_action === "tools";
+  if (!toolsFeatureActive && /^(?:!resumir-conversa|resume(?:-me)?\s+(?:a\s+)?(?:esta\s+|nossa\s+)?conversa|faz\s+um\s+resumo\s+(?:da\s+)?conversa)$/i.test(text.trim())) {
     try {
       const summary = await summarizeConversationWithAI(conversationKey);
       await recordUsage(userJid, "summarize_conversation");
@@ -844,7 +887,7 @@ async function handleReadyUser(
     await sendReply(socket, chatId, isGroup, message, calculation);
     return;
   }
-  const searchQuery = getWebSearchQuery(text);
+  const searchQuery = toolsFeatureActive ? undefined : getWebSearchQuery(text);
   if (searchQuery) {
     try {
       await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
@@ -858,7 +901,7 @@ async function handleReadyUser(
     }
     return;
   }
-  const aiTask = getRequestedAiTask(text);
+  const aiTask = toolsFeatureActive ? undefined : getRequestedAiTask(text);
   if (aiTask) {
     try {
       const result = await runAiTask(aiTask.task, aiTask.input);
@@ -869,54 +912,15 @@ async function handleReadyUser(
     }
     return;
   }
-  await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
-  let responseText: string;
-  try {
-    if (state.interaction_mode === "chat") {
-      responseText = await chatWithAI(text, conversationKey);
-    } else {
-      const decision = await routeUserText(
-        text,
-        "ready",
-        conversationKey,
-      );
-      if (decision.intent === "chat") {
-        await saveConversationState(conversationKey, {
-          interaction_mode: "chat",
-          pending_action: null,
-        });
-      } else if (decision.intent === "transcribe_audio") {
-        await saveConversationState(conversationKey, {
-          interaction_mode: "navigation",
-          pending_action: "transcribe_audio",
-        });
-      } else if (decision.intent === "download_video") {
-        await saveConversationState(conversationKey, {
-          interaction_mode: "navigation",
-          pending_action: "download_video",
-        });
-      } else if (decision.intent === "media_processing") {
-        await saveConversationState(conversationKey, {
-          interaction_mode: "navigation",
-          pending_action: "create_sticker",
-        });
-      } else if (decision.intent === "menu") {
-        await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-        await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
-        return;
-      }
-      responseText = getDecisionReply(decision, displayName);
-    }
-  } catch (error) {
-    console.error(
-      "Gemini text routing request failed.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
-    responseText =
-      "A resposta está a demorar mais do que o esperado. Tenta enviar a mensagem novamente daqui a pouco.";
-  }
-  await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-  await sendReply(socket, chatId, isGroup, message, responseText);
+  await sendReply(
+    socket,
+    chatId,
+    isGroup,
+    message,
+    state.interaction_mode === "feature" && state.pending_action === "tools"
+      ? "Esta área aceita cálculos, tarefas e lembretes. Usa !menu para regressar ou escolhe outra funcionalidade."
+      : "Não reconheci uma acção desta funcionalidade. Usa !menu para escolher outra.",
+  );
 }
 
 async function handleMessage(socket: WASocket, message: WAMessage): Promise<void> {
@@ -978,7 +982,9 @@ async function handleMessage(socket: WASocket, message: WAMessage): Promise<void
       const state = await getConversationState(conversationKey);
       if (state.interaction_mode === "chat" || state.pending_action) {
         await saveConversationState(conversationKey, {
-          interaction_mode: globalCommand === "exit" ? "navigation" : state.interaction_mode,
+          interaction_mode: globalCommand === "exit" || state.interaction_mode === "feature"
+            ? "navigation"
+            : state.interaction_mode,
           pending_action: null,
           ...(globalCommand === "exit" ? { clearGeminiHistory: true } : {}),
         });

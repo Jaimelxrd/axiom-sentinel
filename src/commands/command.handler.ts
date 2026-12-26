@@ -88,16 +88,16 @@ function getSectionDescription(
     case "ai":
       if (!capabilities.geminiConfigured) return ["IA indisponível neste momento."];
       return [
-        "◈ Conversar: escreve a tua pergunta.",
+        "◈ Conversar: selecciona !conversar para activar a IA.",
         "◈ Texto: ‘resume: texto’. Conversa: !resumir-conversa.",
         "◈ Tradução: ‘traduz para inglês: texto’. ",
         ...(capabilities.webSearchConfigured ? ["◈ Pesquisa: ‘pesquisa na internet por …’. "] : []),
       ];
     case "media":
       return [
-        ...(capabilities.transcription ? ["◈ Transcrição: envia uma nota de voz."] : []),
+        ...(capabilities.transcription ? ["◈ Transcrição: selecciona !transcrever e envia uma nota de voz."] : []),
         ...(capabilities.sticker ? ["◈ Figurinha: envia !sticker e depois uma imagem."] : []),
-        ...(capabilities.videoDownload ? ["◈ Vídeo: envia !video e um link público suportado."] : []),
+        ...(capabilities.videoDownload ? ["◈ Vídeo: selecciona !video e envia um link público suportado."] : []),
         ...(!capabilities.transcription && !capabilities.sticker && !capabilities.videoDownload
           ? ["Multimédia indisponível neste momento."]
           : []),
@@ -137,7 +137,7 @@ export function renderMainMenu(
     "┃       ◈ AXIOM SENTINEL ◈",
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
     `┃ ${greeting}`,
-    "┃ Escreve naturalmente ou abre uma categoria:",
+    "┃ Escolhe primeiro uma funcionalidade:",
     ...rows,
     "┣━━━━━━━━━━━━━━━━━━━━━━━━━━┫",
     "┃ !ajuda · !status · !ping",
@@ -168,9 +168,10 @@ export function renderHelp(
   return [
     `*AXIOM SENTINEL — AJUDA${greeting}*`,
     "",
-    "• Pede o que precisas em linguagem natural; não tens de memorizar números.",
+    "• Em navegação, escolhe uma funcionalidade antes de enviar o pedido.",
     "• Usa !menu ai, !menu media, !menu tools ou !menu account.",
-    "• Envia uma nota de voz para transcrever ou uma imagem com !sticker para criar figurinha.",
+    "• Conversa com a IA após !conversar; termina com !sair.",
+    "• Multimédia: !transcrever, !sticker ou !video e depois envia o conteúdo pedido.",
     "• Usa !menu para regressar, !cancelar para interromper e !sair para terminar a conversa com IA.",
     "• !status mostra serviços; !ping mede o processamento interno.",
     "",

@@ -29,7 +29,7 @@ function makeTextMessage(jid, id, text) {
   };
 }
 
-test("!menu tools works during AI chat and global help/exit retain state semantics", async () => {
+test("!menu tools exits AI chat into FEATURE_ACTIVE; help and exit remain global", async () => {
   const jid = `navigation-${crypto.randomUUID()}@s.whatsapp.net`;
   await completeUserOnboarding(jid, "Marta");
   await saveConversationState(jid, { interaction_mode: "chat", pending_action: null });
@@ -38,11 +38,12 @@ test("!menu tools works during AI chat and global help/exit retain state semanti
   await handleIncomingMessages(socket, [makeTextMessage(jid, "menu-tools", "!menu tools")]);
   assert.match(socket.sent.at(-1).text, /FERRAMENTAS/);
   assert.match(socket.sent.at(-1).text, /Calculadora/);
-  assert.equal((await getConversationState(jid)).interaction_mode, "chat");
+  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
+  assert.equal((await getConversationState(jid)).pending_action, "tools");
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "typo-help", "!ajdua")]);
   assert.match(socket.sent.at(-1).text, /AXIOM SENTINEL/);
-  assert.equal((await getConversationState(jid)).interaction_mode, "chat");
+  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "exit-chat", "!sair")]);
   assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
@@ -82,7 +83,86 @@ test("opening a category cancels stale media waits so the next request can run",
   const socket = makeSocket();
 
   await handleIncomingMessages(socket, [makeTextMessage(jid, "open-tools", "!menu tools")]);
-  assert.equal((await getConversationState(jid)).pending_action, null);
+  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
+  assert.equal((await getConversationState(jid)).pending_action, "tools");
   await handleIncomingMessages(socket, [makeTextMessage(jid, "calculate", "Quanto é 2 + 2?")]);
   assert.match(socket.sent.at(-1).text, /4/);
+});
+
+test("navigation shows the menu without semantically answering a regular message", async () => {
+  const jid = `nav-block-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  await saveConversationState(jid, { interaction_mode: "navigation", pending_action: null, clearGeminiHistory: true });
+  const socket = makeSocket();
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "general-question", "Qual é a capital de França?")]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.match(socket.sent[0].text, /AXIOM SENTINEL/);
+  assert.doesNotMatch(socket.sent[0].text, /Paris/);
+});
+
+test("explicit conversation selection enters AI_CHAT and !menu resets to navigation", async () => {
+  const jid = `nav-chat-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "start-chat", "!conversar")]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "chat");
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "back-menu", "!menu")]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.equal((await getConversationState(jid)).pending_action, null);
+});
+
+test("unauthorized owner command does not reveal owner configuration", async () => {
+  const jid = `ordinary-user-${crypto.randomUUID()}@s.whatsapp.net`;
+  const original = process.env.OWNER_JID;
+  delete process.env.OWNER_JID;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+  try {
+    await handleIncomingMessages(socket, [makeTextMessage(jid, "owner-denied", "!owner")]);
+    assert.match(socket.sent.at(-1).text, /Sem autorização/);
+    assert.doesNotMatch(socket.sent.at(-1).text, /OWNER_JID|JID do proprietário|2588/);
+  } finally {
+    if (original === undefined) delete process.env.OWNER_JID;
+    else process.env.OWNER_JID = original;
+  }
+});
+
+test("only the configured OWNER_JID receives the Senhor treatment", async () => {
+  const jid = `owner-${crypto.randomUUID()}@s.whatsapp.net`;
+  const original = process.env.OWNER_JID;
+  process.env.OWNER_JID = jid;
+  await completeUserOnboarding(jid, "Jaime");
+  const socket = makeSocket();
+  try {
+    await handleIncomingMessages(socket, [makeTextMessage(jid, "owner-help", "!ajuda")]);
+    assert.match(socket.sent.at(-1).text, /Senhor/);
+  } finally {
+    if (original === undefined) delete process.env.OWNER_JID;
+    else process.env.OWNER_JID = original;
+  }
+});
+
+test("FEATURE_ACTIVE tools rejects AI requests and stays scoped to tool handlers", async () => {
+  const jid = `tools-scope-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "select-tools", "!menu tools")]);
+
+  await handleIncomingMessages(socket, [makeTextMessage(jid, "ask-translation", "traduz para inglês: bom dia")]);
+  assert.match(socket.sent.at(-1).text, /Esta área aceita cálculos, tarefas e lembretes/);
+  assert.equal((await getConversationState(jid)).interaction_mode, "feature");
+});
+
+test("media must be selected before an audio message is processed", async () => {
+  const jid = `audio-selection-${crypto.randomUUID()}@s.whatsapp.net`;
+  await completeUserOnboarding(jid, "Marta");
+  const socket = makeSocket();
+  const message = makeTextMessage(jid, "voice-before-selection", "");
+  message.message = { audioMessage: { mimetype: "audio/ogg; codecs=opus" } };
+
+  await handleIncomingMessages(socket, [message]);
+  assert.equal((await getConversationState(jid)).interaction_mode, "navigation");
+  assert.match(socket.sent[0].text, /AXIOM SENTINEL/);
 });

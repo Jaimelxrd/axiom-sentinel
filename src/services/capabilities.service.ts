@@ -14,6 +14,8 @@ export interface FeatureCapabilities {
   owner: boolean;
 }
 
+export type SenderRole = "OWNER" | "USER";
+
 async function canRun(path: string): Promise<boolean> {
   try {
     await execFileAsync(path, ["--version"], {
@@ -28,12 +30,16 @@ async function canRun(path: string): Promise<boolean> {
 }
 
 export function isConfiguredOwner(senderJid: string): boolean {
-  const configuredJid = process.env.BOT_OWNER_JID?.trim().toLowerCase();
+  const configuredJid = process.env.OWNER_JID?.trim().toLowerCase();
   return Boolean(
     configuredJid &&
       (configuredJid.endsWith("@s.whatsapp.net") || configuredJid.endsWith("@lid")) &&
       senderJid.trim().toLowerCase() === configuredJid,
   );
+}
+
+export function getSenderRole(senderJid: string): SenderRole {
+  return isConfiguredOwner(senderJid) ? "OWNER" : "USER";
 }
 
 export async function getFeatureCapabilities(
@@ -54,7 +60,7 @@ export async function getFeatureCapabilities(
     sticker: true,
     videoDownload: ytdlpAvailable && ffmpegAvailable,
     productivityStorage,
-    owner: isConfiguredOwner(senderJid),
+    owner: getSenderRole(senderJid) === "OWNER",
   };
 }
 
