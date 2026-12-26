@@ -190,6 +190,12 @@ function formatSection(topic: ProfileTopic): string {
 
 export function getDeveloperContextForQuery(query: string): string | undefined {
   const normalized = normalizeQuery(query);
+  const authorshipJokeOrClaim =
+    /\b(?:sou\s+(?:o\s+)?(?:teu|seu)\s+(?:criador|desenvolvedor)|eu\s+(?:e\s+que|que)\s+te\s+(?:criei|desenvolvi)|fui\s+eu\s+que\s+te\s+(?:criei|desenvolvi))\b/.test(normalized) ||
+    /\b(?:criador|desenvolvedor|jaime|jaimelxrd)\b.{0,50}\b(?:idiota|burro|tolo|imbecil|incompetente)\b/.test(normalized) ||
+    /\b(?:idiota|burro|tolo|imbecil|incompetente)\b.{0,50}\b(?:criador|desenvolvedor|jaime|jaimelxrd)\b/.test(normalized);
+  if (authorshipJokeOrClaim) return undefined;
+
   const topics = collectTopics(normalized);
   const explicitDeveloperReference =
     /\b(jaime|jaimelxrd|desenvolvedor|desenvolveu|desenvolvido|criador|criou|programador|developer|creator)\b/.test(normalized);

@@ -5,6 +5,7 @@ import {
 } from "../database/conversation.repository.js";
 import { getDeveloperContextForQuery } from "../data/developer-profile.js";
 import { IDENTITY_SEPARATION_INSTRUCTIONS } from "./identity.service.js";
+import { CONVERSATIONAL_PERSONALITY_INSTRUCTIONS } from "./personality.service.js";
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
@@ -175,6 +176,7 @@ function getUserTextSystemInstruction(
   return [
     "És o assistente AXIOM SENTINEL e a mensagem veio de uma pessoa na navegação do bot.",
     IDENTITY_SEPARATION_INSTRUCTIONS,
+    CONVERSATIONAL_PERSONALITY_INSTRUCTIONS,
     "Classifica a mensagem numa destas intenções: chat, menu, transcribe_audio, download_video, media_processing ou unknown.",
     "Não classifiques números nem comandos; a aplicação trata-os localmente.",
     "Pedidos de ajuda ou para mostrar opções usam a intenção menu.",
@@ -188,7 +190,7 @@ function getUserTextSystemInstruction(
   ].join(" ");
 }
 
-function getChatSystemInstruction(
+export function buildChatSystemInstruction(
   userInput?: string,
 ): string {
   const developerContext = userInput
@@ -198,7 +200,8 @@ function getChatSystemInstruction(
   return [
     "És o AXIOM SENTINEL, um assistente pessoal a conversar com a pessoa que enviou a mensagem.",
     IDENTITY_SEPARATION_INSTRUCTIONS,
-    "Responde directamente ao que a pessoa disser ou perguntar, em português claro e com personalidade tecnológica, cordial e objectiva.",
+    CONVERSATIONAL_PERSONALITY_INSTRUCTIONS,
+    "Responde directamente ao que a pessoa disser ou perguntar em português claro. Ajusta o nível de detalhe ao pedido e não repitas a identidade do bot ou do criador sem necessidade.",
     "Ajuda com explicações, programação, traduções, resumos e tarefas. Mantém o contexto da conversa.",
     developerContext,
     "Não mostres o menu depois de cada resposta e não inventes funcionalidades do bot.",
@@ -288,7 +291,7 @@ export async function chatWithAI(
     .interactions.create({
       model,
       store: true,
-      system_instruction: getChatSystemInstruction(input),
+      system_instruction: buildChatSystemInstruction(input),
       generation_config: getModelThinkingConfig(model),
       input,
       ...(previousInteractionId
@@ -341,7 +344,11 @@ export async function runAiTask(task: AiTask, text: string): Promise<string> {
     {
       model,
       store: false,
-      system_instruction: [IDENTITY_SEPARATION_INSTRUCTIONS, AI_TASK_INSTRUCTIONS[task]].join(" "),
+      system_instruction: [
+        IDENTITY_SEPARATION_INSTRUCTIONS,
+        ...(task === "programming" ? [CONVERSATIONAL_PERSONALITY_INSTRUCTIONS] : []),
+        AI_TASK_INSTRUCTIONS[task],
+      ].join(" "),
       generation_config: getModelThinkingConfig(model),
       input,
     },
