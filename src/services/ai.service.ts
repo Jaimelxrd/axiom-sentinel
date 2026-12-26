@@ -24,6 +24,18 @@ const SUPPORTED_AUDIO_MIME_TYPES = new Set([
 
 type ThinkingLevel = "low" | "medium" | "high";
 
+export type UserTextMode = "awaiting_name" | "ready";
+
+export type UserTextDecision =
+  | { intent: "name_valid"; preferredName: string }
+  | { intent: "name_invalid"; reply: string }
+  | { intent: "chat"; reply: string }
+  | { intent: "menu" }
+  | { intent: "transcribe_audio" }
+  | { intent: "download_video" }
+  | { intent: "media_processing" }
+  | { intent: "unknown"; reply: string };
+
 let client: GoogleGenAI | undefined;
 
 function getClient(): GoogleGenAI {
@@ -47,37 +59,158 @@ function getThinkingLevel(): ThinkingLevel {
   return thinkingLevel as ThinkingLevel;
 }
 
-export async function generateAIResponse(
-  prompt: string,
-  chatId?: string,
-): Promise<string> {
-  const input = prompt.trim();
+function getModelThinkingConfig(model: string):
+  | { thinking_level: ThinkingLevel }
+  | undefined {
+  const modelId = model.split("/").at(-1)?.toLowerCase() ?? model.toLowerCase();
+  return modelId.startsWith("gemini-3")
+    ? { thinking_level: getThinkingLevel() }
+    : undefined;
+}
+
+export function parseUserTextDecision(
+  output: string,
+  mode: UserTextMode,
+): UserTextDecision {
+  const jsonStart = output.indexOf("{");
+  const jsonEnd = output.lastIndexOf("}");
+  if (jsonStart < 0 || jsonEnd <= jsonStart) {
+    return mode === "awaiting_name"
+      ? {
+          intent: "name_invalid",
+          reply: "Ainda não consegui identificar o nome. Como gostarias que eu te chamasse?",
+        }
+      : {
+          intent: "unknown",
+          reply: "Não consegui entender o pedido. Escreve !menu para veres as opções.",
+        };
+  }
+
+  let value: unknown;
+  try {
+    value = JSON.parse(output.slice(jsonStart, jsonEnd + 1));
+  } catch {
+    return mode === "awaiting_name"
+      ? {
+          intent: "name_invalid",
+          reply: "Podes dizer-me o nome pelo qual gostarias de ser chamado?",
+        }
+      : {
+          intent: "unknown",
+          reply: "Não consegui entender o pedido. Escreve !menu para veres as opções.",
+        };
+  }
+
+  if (!value || typeof value !== "object") {
+    return { intent: "unknown", reply: "Podes escrever !menu para veres as opções." };
+  }
+
+  const decision = value as Record<string, unknown>;
+  const intent = decision.intent;
+  const reply = typeof decision.reply === "string" ? decision.reply.trim() : "";
+
+  if (mode === "awaiting_name") {
+    const preferredName =
+      typeof decision.preferredName === "string"
+        ? decision.preferredName.trim().replace(/\s+/g, " ")
+        : "";
+    if (
+      intent === "name_valid" &&
+      preferredName.length > 0 &&
+      preferredName.length <= 80 &&
+      !/[\u0000-\u001f\u007f]/.test(preferredName)
+    ) {
+      return { intent: "name_valid", preferredName };
+    }
+    return {
+      intent: "name_invalid",
+      reply:
+        reply.slice(0, 300) ||
+        "Como gostarias que eu te chamasse? Podes indicar o teu nome ou uma alcunha curta.",
+    };
+  }
+
+  if (intent === "chat") {
+    return {
+      intent: "chat",
+      reply: reply.slice(0, 4_000) || "Olá! Como posso ajudar?",
+    };
+  }
+  if (intent === "menu") return { intent: "menu" };
+  if (intent === "transcribe_audio") return { intent: "transcribe_audio" };
+  if (intent === "download_video") return { intent: "download_video" };
+  if (intent === "media_processing") return { intent: "media_processing" };
+  return {
+    intent: "unknown",
+    reply:
+      reply.slice(0, 300) ||
+      "Não reconheci essa opção. Escreve !menu para veres o que posso fazer.",
+  };
+}
+
+function getUserTextSystemInstruction(
+  mode: UserTextMode,
+  displayName?: string,
+): string {
+  if (mode === "awaiting_name") {
+    return [
+      "És o assistente Axiom Sentinel. Estamos a configurar o perfil da pessoa.",
+      "Decide se a mensagem contém claramente um nome ou uma alcunha curta pela qual a pessoa quer ser chamada.",
+      "Não aceites uma saudação, pergunta, comando ou pedido como nome.",
+      "Se houver um nome claro, conserva a grafia e responde apenas com JSON: {\"intent\":\"name_valid\",\"preferredName\":\"...\"}.",
+      "Caso contrário, responde apenas com JSON: {\"intent\":\"name_invalid\",\"reply\":\"pergunta cordial para esclarecer o nome\"}.",
+      "Usa português claro. Não incluas markdown, explicações ou texto fora do JSON.",
+    ].join(" ");
+  }
+
+  return [
+    `És o assistente Axiom Sentinel e estás a conversar com ${displayName || "a pessoa"}.`,
+    "Classifica cada pedido numa destas intenções: chat, menu, transcribe_audio, download_video, media_processing ou unknown.",
+    "Aceita números de menu: 1 significa chat, 2 transcrever áudio, 3 baixar vídeo, 4 processar áudio/vídeo e 5 mostrar ajuda/menu. !menu e !help significam menu.",
+    "Para uma conversa ou pergunta normal, usa chat e dá uma resposta cordial, útil e concisa em português.",
+    "Usa unknown apenas quando o pedido estiver ambíguo ou não relacionado com as opções; escreve uma resposta cordial e indica !menu.",
+    "Nunca digas que download de vídeo ou processamento multimédia já funciona: essas opções ainda estão em desenvolvimento.",
+    "Responde apenas com um objecto JSON válido e sem markdown. Exemplos: {\"intent\":\"menu\"}; {\"intent\":\"chat\",\"reply\":\"...\"}; {\"intent\":\"download_video\"}.",
+  ].join(" ");
+}
+
+export async function routeUserText(
+  text: string,
+  mode: UserTextMode,
+  conversationKey: string,
+  displayName?: string,
+): Promise<UserTextDecision> {
+  const input = text.trim();
   if (!input) {
-    throw new Error("The Gemini prompt cannot be empty.");
+    return {
+      intent: "unknown",
+      reply: "Envia uma mensagem para eu perceber como posso ajudar.",
+    };
   }
   if (input.length > MAX_INPUT_LENGTH) {
-    throw new Error(`The Gemini prompt exceeds ${MAX_INPUT_LENGTH} characters.`);
+    return {
+      intent: "unknown",
+      reply: `A mensagem é longa demais. Envia até ${MAX_INPUT_LENGTH} caracteres.`,
+    };
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
   let previousInteractionId: string | null = null;
-  if (chatId) {
+  if (mode === "ready") {
     try {
-      previousInteractionId = await getPreviousInteractionId(chatId);
+      previousInteractionId = await getPreviousInteractionId(conversationKey);
     } catch (error) {
       console.warn("Não foi possível recuperar o contexto Supabase.", error);
     }
   }
 
-  const modelId = model.split("/").at(-1)?.toLowerCase() ?? model.toLowerCase();
-  const supportsThinkingLevel = modelId.startsWith("gemini-3");
   const startedAt = performance.now();
   const interaction = await getClient()
     .interactions.create({
       model,
-      generation_config: supportsThinkingLevel
-        ? { thinking_level: getThinkingLevel() }
-        : undefined,
+      store: mode === "ready",
+      system_instruction: getUserTextSystemInstruction(mode, displayName),
+      generation_config: getModelThinkingConfig(model),
       input,
       ...(previousInteractionId
         ? { previous_interaction_id: previousInteractionId }
@@ -85,24 +218,30 @@ export async function generateAIResponse(
     })
     .finally(() => {
       console.info(
-        `Gemini text request duration: ${Math.round(performance.now() - startedAt)} ms.`,
+        `Gemini message validation duration: ${Math.round(performance.now() - startedAt)} ms.`,
       );
     });
 
-  const response = interaction.output_text?.trim();
-  if (!response) {
-    throw new Error("Gemini returned an empty response.");
-  }
-
-  if (chatId && interaction.id) {
+  if (mode === "ready" && interaction.id) {
     try {
-      await saveInteractionId(chatId, interaction.id);
+      await saveInteractionId(conversationKey, interaction.id);
     } catch (error) {
       console.warn("Não foi possível guardar o contexto Supabase.", error);
     }
   }
 
-  return response;
+  const output = interaction.output_text?.trim();
+  if (!output) {
+    return {
+      intent: mode === "awaiting_name" ? "name_invalid" : "unknown",
+      reply:
+        mode === "awaiting_name"
+          ? "Podes indicar o nome pelo qual gostarias de ser chamado?"
+          : "Não consegui entender o pedido. Escreve !menu para veres as opções.",
+    };
+  }
+
+  return parseUserTextDecision(output, mode);
 }
 
 export function getSupportedAudioMimeType(
