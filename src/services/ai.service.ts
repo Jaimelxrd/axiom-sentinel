@@ -2,6 +2,20 @@ import { GoogleGenAI } from "@google/genai";
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
+export const MAX_TRANSCRIPTION_AUDIO_BYTES = 15 * 1024 * 1024;
+
+const SUPPORTED_AUDIO_MIME_TYPES = new Set([
+  "audio/aac",
+  "audio/flac",
+  "audio/m4a",
+  "audio/mp3",
+  "audio/mpeg",
+  "audio/mp4",
+  "audio/ogg",
+  "audio/opus",
+  "audio/wav",
+  "audio/webm",
+]);
 
 let client: GoogleGenAI | undefined;
 
@@ -36,4 +50,54 @@ export async function generateAIResponse(prompt: string): Promise<string> {
   }
 
   return response;
+}
+
+export function getSupportedAudioMimeType(
+  mimeType: string | null | undefined,
+): string | undefined {
+  const normalizedMimeType = mimeType?.split(";")[0]?.trim().toLowerCase();
+  return normalizedMimeType && SUPPORTED_AUDIO_MIME_TYPES.has(normalizedMimeType)
+    ? normalizedMimeType
+    : undefined;
+}
+
+export async function transcribeAudio(
+  audio: Buffer,
+  mimeType: string,
+): Promise<string> {
+  if (audio.length === 0) {
+    throw new Error("The audio payload cannot be empty.");
+  }
+  if (audio.length > MAX_TRANSCRIPTION_AUDIO_BYTES) {
+    throw new Error("The audio payload exceeds the supported size limit.");
+  }
+
+  const supportedMimeType = getSupportedAudioMimeType(mimeType);
+  if (!supportedMimeType) {
+    throw new Error("The audio MIME type is not supported.");
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const interaction = await getClient().interactions.create({
+    model,
+    store: false,
+    input: [
+      {
+        type: "text",
+        text: "Transcreve este áudio com exactidão. Responde apenas com as palavras faladas, preservando o idioma original.",
+      },
+      {
+        type: "audio",
+        data: audio.toString("base64"),
+        mime_type: supportedMimeType,
+      },
+    ],
+  });
+
+  const transcript = interaction.output_text?.trim();
+  if (!transcript) {
+    throw new Error("Gemini returned an empty transcription.");
+  }
+
+  return transcript;
 }
