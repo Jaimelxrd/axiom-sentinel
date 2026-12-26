@@ -1,6 +1,7 @@
 import type { WASocket } from "@whiskeysockets/baileys";
 import { renderBotReply } from "../commands/command.handler.js";
 import {
+  isProductivityStorageAvailable,
   createReminder,
   listDueReminders,
   markReminderSent,
@@ -156,6 +157,7 @@ export async function createReminderFromText(
 }
 
 let schedulerTimer: ReturnType<typeof setInterval> | undefined;
+let schedulerStarting = false;
 let dispatchInProgress = false;
 let activeSocket: WASocket | undefined;
 
@@ -187,16 +189,39 @@ export async function dispatchDueReminders(socket: WASocket): Promise<number> {
 
 export function startReminderScheduler(socket: WASocket): void {
   activeSocket = socket;
-  if (schedulerTimer) return;
-  schedulerTimer = setInterval(() => {
-    if (!activeSocket) return;
-    void dispatchDueReminders(activeSocket).catch((error) => {
+  if (schedulerTimer || schedulerStarting) return;
+  schedulerStarting = true;
+
+  void isProductivityStorageAvailable()
+    .then((available) => {
+      schedulerStarting = false;
+      if (!available) {
+        console.info("Reminder scheduler is paused: Supabase productivity tables are unavailable.");
+        return;
+      }
+
+      schedulerTimer = setInterval(() => {
+        if (!activeSocket) return;
+        void dispatchDueReminders(activeSocket).catch((error) => {
+          console.error(
+            "Reminder dispatch failed.",
+            error instanceof Error ? error.message : "Unknown error.",
+          );
+        });
+      }, 30_000);
+      schedulerTimer.unref();
+      void dispatchDueReminders(socket).catch((error) => {
+        console.error(
+          "Initial reminder dispatch failed.",
+          error instanceof Error ? error.message : "Unknown error.",
+        );
+      });
+    })
+    .catch((error) => {
+      schedulerStarting = false;
       console.error(
-        "Reminder dispatch failed.",
+        "Could not check reminder storage; WhatsApp will stay connected.",
         error instanceof Error ? error.message : "Unknown error.",
       );
     });
-  }, 30_000);
-  schedulerTimer.unref();
-  void dispatchDueReminders(socket);
 }
