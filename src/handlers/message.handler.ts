@@ -1,10 +1,11 @@
 ﻿import {
   downloadMediaMessage,
+  getInteractiveResponse,
   normalizeMessageContent,
   type WASocket,
   type WAMessage,
 } from "@whiskeysockets/baileys";
-import { renderMainMenu } from "../commands/command.handler.js";
+import { buildMainMenuMessage, renderMainMenu } from "../commands/command.handler.js";
 import {
   completeUserOnboarding,
   getUserProfile,
@@ -34,6 +35,29 @@ function getTextContent(message: WAMessage): string | undefined {
   const content = normalizeMessageContent(message.message);
   const text = content?.conversation ?? content?.extendedTextMessage?.text;
   return text?.trim() || undefined;
+}
+
+function getMenuSelection(message: WAMessage):
+  | "chat"
+  | "transcribe_audio"
+  | "download_video"
+  | "process_media"
+  | "help"
+  | undefined {
+  const response = getInteractiveResponse(message);
+  if (response?.type !== "list") return undefined;
+
+  const menuSelections: Record<
+    string,
+    "chat" | "transcribe_audio" | "download_video" | "process_media" | "help"
+  > = {
+    menu_chat: "chat",
+    menu_transcribe_audio: "transcribe_audio",
+    menu_download_video: "download_video",
+    menu_process_media: "process_media",
+    menu_help: "help",
+  };
+  return menuSelections[response.id];
 }
 
 function rememberMessage(messageId: string): void {
@@ -80,6 +104,34 @@ async function sendReply(
     return;
   }
   await socket.sendMessage(chatId, { text });
+}
+
+async function sendMainMenu(
+  socket: WASocket,
+  chatId: string,
+  isGroup: boolean,
+  message: WAMessage | undefined,
+  displayName: string,
+): Promise<void> {
+  const menuMessage = buildMainMenuMessage(displayName);
+  try {
+    if (isGroup && message) {
+      await socket.sendMessage(chatId, menuMessage, { quoted: message });
+      return;
+    }
+    await socket.sendMessage(chatId, menuMessage);
+  } catch (error) {
+    console.warn(
+      "Could not send the interactive menu; sending the text menu instead.",
+      error instanceof Error ? error.message : "Unknown error.",
+    );
+    const textMenu = renderMainMenu(displayName);
+    if (isGroup && message) {
+      await sendReply(socket, chatId, true, message, textMenu);
+      return;
+    }
+    await socket.sendMessage(chatId, { text: textMenu });
+  }
 }
 
 async function downloadAudioWithinLimit(
@@ -173,19 +225,17 @@ function getDecisionReply(
     case "chat":
       return decision.reply;
     case "menu":
-      return renderMainMenu(displayName);
+      return "Aqui está o menu de opções.";
     case "transcribe_audio":
       return "Claro! Envia a mensagem de áudio que queres transcrever.";
     case "download_video":
-      return "O download de vídeos ainda está em desenvolvimento. Aviso-te quando estiver disponível.\n\n" +
-        renderMainMenu(displayName);
+      return "O download de vídeos ainda está em desenvolvimento. Aviso-te quando estiver disponível.";
     case "media_processing":
-      return "O processamento multimédia ainda está em desenvolvimento.\n\n" +
-        renderMainMenu(displayName);
+      return "O processamento multimédia ainda está em desenvolvimento.";
     case "unknown":
       return decision.reply;
     case "name_valid":
-      return `Prazer, ${decision.preferredName}!\n\n${renderMainMenu(decision.preferredName)}`;
+      return `Prazer, ${decision.preferredName}!`;
     case "name_invalid":
       return decision.reply;
   }
@@ -243,6 +293,13 @@ async function handlePendingOnboarding(
     await socket.sendMessage(chatId, {
       text: getDecisionReply(decision, decision.preferredName),
     });
+    await sendMainMenu(
+      socket,
+      chatId,
+      false,
+      undefined,
+      decision.preferredName,
+    );
     return;
   }
 
@@ -264,6 +321,50 @@ async function handleReadyUser(
 ): Promise<void> {
   const content = normalizeMessageContent(message.message);
   const displayName = profile.display_name ?? "";
+  const menuSelection = getMenuSelection(message);
+
+  if (menuSelection === "chat") {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      "Perfeito! Escreve a tua pergunta ou diz sobre o que gostarias de conversar.",
+    );
+    return;
+  }
+  if (menuSelection === "transcribe_audio") {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      "Claro! Envia a mensagem de áudio que queres transcrever.",
+    );
+    return;
+  }
+  if (menuSelection === "download_video" || menuSelection === "process_media") {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      menuSelection === "download_video"
+        ? "O download de vídeos ainda está em desenvolvimento. Aviso-te quando estiver disponível."
+        : "O processamento multimédia ainda está em desenvolvimento.",
+    );
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    return;
+  }
+  if (menuSelection === "help") {
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    return;
+  }
+
+  if (text && /^(?:!menu|!help|menu|5)$/i.test(text.trim())) {
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    return;
+  }
 
   if (content?.audioMessage) {
     let responseText: string;
@@ -289,15 +390,17 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      "O processamento e download de vídeos ainda estão em desenvolvimento.\n\n" +
-        renderMainMenu(displayName),
+      "O processamento e download de vídeos ainda estão em desenvolvimento.",
     );
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
     return;
   }
 
   if (!text) return;
   await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
   let responseText: string;
+  let menuOnly = false;
+  let showMenuAfterReply = false;
   try {
     const decision = await routeUserText(
       text,
@@ -305,7 +408,15 @@ async function handleReadyUser(
       getConversationKey(chatId, userJid),
       displayName,
     );
-    responseText = getDecisionReply(decision, displayName);
+    if (decision.intent === "menu") {
+      menuOnly = true;
+      responseText = "";
+    } else {
+      responseText = getDecisionReply(decision, displayName);
+      showMenuAfterReply =
+        decision.intent === "download_video" ||
+        decision.intent === "media_processing";
+    }
   } catch (error) {
     console.error(
       "Gemini text routing request failed.",
@@ -315,7 +426,14 @@ async function handleReadyUser(
       "A resposta está a demorar mais do que o esperado. Tenta enviar a mensagem novamente daqui a pouco.";
   }
   await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+  if (menuOnly) {
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    return;
+  }
   await sendReply(socket, chatId, isGroup, message, responseText);
+  if (showMenuAfterReply) {
+    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+  }
 }
 
 async function handleMessage(socket: WASocket, message: WAMessage): Promise<void> {
