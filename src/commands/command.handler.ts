@@ -1,29 +1,14 @@
-const COMMAND_PREFIX = "!";
-
-const HELP_RESPONSE = [
-  "Comandos disponíveis:",
-  "!help — mostra esta ajuda.",
-].join("\n");
-
-export function getCommandResponse(text: string): string | undefined {
-  const normalizedText = text.trim();
-  if (!normalizedText.startsWith(COMMAND_PREFIX)) {
-    return undefined;
-  }
-
-  const commandName = normalizedText
-    .slice(COMMAND_PREFIX.length)
-    .trim()
-    .split(/\s+/, 1)[0]
-    ?.toLowerCase();
-
-  if (commandName === "help") {
-    return HELP_RESPONSE;
-  }
-
-  if (!commandName) {
-    return "Comando inválido. Envia !help para ver os comandos disponíveis.";
-  }
-
-  return `Comando desconhecido: !${commandName}. Envia !help para ver os comandos disponíveis.`;
+export function renderMainMenu(displayName?: string): string {
+  const greeting = displayName ? `, ${displayName}` : "";
+  return [
+    `*AXIOM SENTINEL — MENU${greeting}*`,
+    "",
+    "1. Conversar com a IA — disponível",
+    "2. Transcrever áudio — disponível; envia uma nota de voz",
+    "3. Baixar vídeo por link — em desenvolvimento",
+    "4. Processar áudio e vídeo — em desenvolvimento",
+    "5. Ajuda e menu — disponível",
+    "",
+    "Envia o número, descreve o que pretendes ou escreve !menu para ver as opções.",
+  ].join("\n");
 }
