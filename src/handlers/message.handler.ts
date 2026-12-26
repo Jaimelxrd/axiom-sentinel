@@ -217,7 +217,27 @@ async function handlePendingOnboarding(
     return;
   }
 
-  const decision = await routeUserText(text, "awaiting_name", userJid);
+  await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
+  await socket.sendMessage(chatId, {
+    text: "Obrigado! Estou a validar como gostarias que te chamasse.",
+  });
+
+  let decision: UserTextDecision;
+  try {
+    decision = await routeUserText(text, "awaiting_name", userJid);
+  } catch (error) {
+    console.error(
+      "Name validation request failed.",
+      error instanceof Error ? error.message : "Unknown error.",
+    );
+    await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+    await socket.sendMessage(chatId, {
+      text: "A validação está a demorar. Ainda não guardei o nome; podes enviá-lo novamente daqui a pouco.",
+    });
+    return;
+  }
+  await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+
   if (decision.intent === "name_valid") {
     await completeUserOnboarding(userJid, decision.preferredName);
     await socket.sendMessage(chatId, {
@@ -276,13 +296,25 @@ async function handleReadyUser(
   }
 
   if (!text) return;
-  const decision = await routeUserText(
-    text,
-    "ready",
-    getConversationKey(chatId, userJid),
-    displayName,
-  );
-  const responseText = getDecisionReply(decision, displayName);
+  await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
+  let responseText: string;
+  try {
+    const decision = await routeUserText(
+      text,
+      "ready",
+      getConversationKey(chatId, userJid),
+      displayName,
+    );
+    responseText = getDecisionReply(decision, displayName);
+  } catch (error) {
+    console.error(
+      "Gemini text routing request failed.",
+      error instanceof Error ? error.message : "Unknown error.",
+    );
+    responseText =
+      "A resposta está a demorar mais do que o esperado. Tenta enviar a mensagem novamente daqui a pouco.";
+  }
+  await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
   await sendReply(socket, chatId, isGroup, message, responseText);
 }
 

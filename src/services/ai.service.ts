@@ -6,6 +6,8 @@ import {
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
+const TEXT_REQUEST_TIMEOUT_MS = 12_000;
+const AUDIO_REQUEST_TIMEOUT_MS = 30_000;
 export const MAX_TRANSCRIPTION_AUDIO_BYTES = 15 * 1024 * 1024;
 const DEFAULT_THINKING_LEVEL = "low";
 const SUPPORTED_THINKING_LEVELS = new Set(["low", "medium", "high"]);
@@ -215,6 +217,9 @@ export async function routeUserText(
       ...(previousInteractionId
         ? { previous_interaction_id: previousInteractionId }
         : {}),
+    }, {
+      timeout_ms: TEXT_REQUEST_TIMEOUT_MS,
+      retries: { strategy: "none" },
     })
     .finally(() => {
       console.info(
@@ -270,21 +275,27 @@ export async function transcribeAudio(
   }
 
   const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
-  const interaction = await getClient().interactions.create({
-    model,
-    store: false,
-    input: [
-      {
-        type: "text",
-        text: "Transcreve este áudio com exactidão. Responde apenas com as palavras faladas, preservando o idioma original.",
-      },
-      {
-        type: "audio",
-        data: audio.toString("base64"),
-        mime_type: supportedMimeType,
-      },
-    ],
-  });
+  const interaction = await getClient().interactions.create(
+    {
+      model,
+      store: false,
+      input: [
+        {
+          type: "text",
+          text: "Transcreve este áudio com exactidão. Responde apenas com as palavras faladas, preservando o idioma original.",
+        },
+        {
+          type: "audio",
+          data: audio.toString("base64"),
+          mime_type: supportedMimeType,
+        },
+      ],
+    },
+    {
+      timeout_ms: AUDIO_REQUEST_TIMEOUT_MS,
+      retries: { strategy: "none" },
+    },
+  );
 
   const transcript = interaction.output_text?.trim();
   if (!transcript) {

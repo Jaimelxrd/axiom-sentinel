@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getSupabaseClient } from "./supabase.client.js";
 
 export type OnboardingState = "awaiting_name" | "ready";
 
@@ -10,36 +10,24 @@ export interface UserProfile {
   updated_at: string;
 }
 
-let client: SupabaseClient | undefined;
 let warnedAboutMissingSupabase = false;
 const memoryProfiles = new Map<string, UserProfile>();
 
-function getClient(): SupabaseClient | undefined {
-  const url = process.env.SUPABASE_URL?.trim();
-  const secretKey = process.env.SUPABASE_SECRET_KEY?.trim();
-  if (!url || !secretKey) {
-    if (!warnedAboutMissingSupabase) {
-      console.warn(
-        "Supabase is not configured; onboarding profiles will only last until restart.",
-      );
-      warnedAboutMissingSupabase = true;
-    }
-    return undefined;
+function getProfileClient(): ReturnType<typeof getSupabaseClient> {
+  const supabase = getSupabaseClient();
+  if (!supabase && !warnedAboutMissingSupabase) {
+    console.warn(
+      "Supabase is not configured; onboarding profiles will only last until restart.",
+    );
+    warnedAboutMissingSupabase = true;
   }
-
-  client ??= createClient(url, secretKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-  return client;
+  return supabase;
 }
 
 export async function getUserProfile(
   userJid: string,
 ): Promise<UserProfile | null> {
-  const supabase = getClient();
+  const supabase = getProfileClient();
   if (!supabase) {
     return memoryProfiles.get(userJid) ?? null;
   }
@@ -71,7 +59,7 @@ export async function getUserProfile(
 
 async function saveProfile(profile: UserProfile): Promise<void> {
   memoryProfiles.set(profile.user_jid, profile);
-  const supabase = getClient();
+  const supabase = getProfileClient();
   if (!supabase) {
     return;
   }

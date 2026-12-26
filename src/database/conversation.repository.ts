@@ -1,4 +1,4 @@
-import { createClient, type SupabaseClient } from "@supabase/supabase-js";
+import { getSupabaseClient } from "./supabase.client.js";
 
 interface ConversationRow {
   chat_id: string;
@@ -6,28 +6,10 @@ interface ConversationRow {
   updated_at: string;
 }
 
-let client: SupabaseClient | undefined;
-
-function getClient(): SupabaseClient | undefined {
-  const url = process.env.SUPABASE_URL?.trim();
-  const secretKey = process.env.SUPABASE_SECRET_KEY?.trim();
-  if (!url || !secretKey) {
-    return undefined;
-  }
-
-  client ??= createClient(url, secretKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-  });
-  return client;
-}
-
 export async function getPreviousInteractionId(
   chatId: string,
 ): Promise<string | null> {
-  const supabase = getClient();
+  const supabase = getSupabaseClient();
   if (!supabase) {
     return null;
   }
@@ -49,7 +31,7 @@ export async function saveInteractionId(
   chatId: string,
   interactionId: string,
 ): Promise<void> {
-  const supabase = getClient();
+  const supabase = getSupabaseClient();
   if (!supabase) {
     return;
   }
