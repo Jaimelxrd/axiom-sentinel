@@ -105,7 +105,8 @@ As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTIN
 - No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
 - Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
 - A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
-- A opção 5 apresenta instruções de ajuda; a opção 6 informa que os jogos serão adicionados futuramente.
+- A opção 5 informa que os jogos serão adicionados futuramente; a opção 6 apresenta instruções de ajuda.
+- Quando perguntarem quem desenvolveu o bot, a IA identifica Jaimelxrd como criador e partilha o perfil `https://github.com/Jaimelxrd`, sem acrescentar factos biográficos não fornecidos.
 - `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
 - A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
 - As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.

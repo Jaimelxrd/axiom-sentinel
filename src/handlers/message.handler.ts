@@ -108,8 +108,8 @@ function getNumberedMenuSelection(text: string | undefined):
     "2": "transcribe_audio",
     "3": "download_video",
     "4": "process_media",
-    "5": "help",
-    "6": "games",
+    "5": "games",
+    "6": "help",
   };
   return text ? numberedSelections[text.trim()] : undefined;
 }
