@@ -318,6 +318,83 @@ export async function chatWithAI(
   );
 }
 
+export type AiTask = "summarize" | "translate" | "programming";
+
+const AI_TASK_INSTRUCTIONS: Record<AiTask, string> = {
+  summarize:
+    "Resume o conteúdo fornecido em português claro. Adapta o tamanho ao pedido: curto por predefinição, detalhado se solicitado. Não acrescentes factos ausentes do conteúdo.",
+  translate:
+    "Traduz o texto indicado para o idioma de destino pedido, preservando sentido e formatação. Se o destino não estiver claro, pergunta qual é o idioma.",
+  programming:
+    "Ajuda com programação, explica o erro ou conceito e propõe código seguro quando apropriado. Não afirmes que executaste código que não executaste.",
+};
+
+export async function runAiTask(task: AiTask, text: string): Promise<string> {
+  const input = text.trim();
+  if (!input) return "Envia o texto ou descreve o que queres fazer.";
+  if (input.length > MAX_INPUT_LENGTH) {
+    return `A mensagem é longa demais. Envia até ${MAX_INPUT_LENGTH} caracteres.`;
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const interaction = await getClient().interactions.create(
+    {
+      model,
+      store: false,
+      system_instruction: [IDENTITY_SEPARATION_INSTRUCTIONS, AI_TASK_INSTRUCTIONS[task]].join(" "),
+      generation_config: getModelThinkingConfig(model),
+      input,
+    },
+    { timeout_ms: TEXT_REQUEST_TIMEOUT_MS, retries: { strategy: "none" } },
+  );
+  return interaction.output_text?.trim() || "Não consegui completar essa tarefa. Tenta reformular o pedido.";
+}
+
+export async function searchWeb(query: string): Promise<string> {
+  const input = query.trim();
+  if (!input) return "Diz o que queres pesquisar.";
+  if (input.length > MAX_INPUT_LENGTH) {
+    return `A pesquisa é longa demais. Envia até ${MAX_INPUT_LENGTH} caracteres.`;
+  }
+
+  const model = process.env.GEMINI_MODEL?.trim() || DEFAULT_MODEL;
+  const interaction = await getClient().interactions.create(
+    {
+      model,
+      store: false,
+      tools: [{ type: "google_search" }],
+      system_instruction: [
+        IDENTITY_SEPARATION_INSTRUCTIONS,
+        "Pesquisa na internet antes de responder. Resume os resultados em português, separa factos de inferências e não inventes fontes. Inclui uma lista curta de fontes com título e URL usando as citações fornecidas pela ferramenta.",
+      ].join(" "),
+      generation_config: getModelThinkingConfig(model),
+      input,
+    },
+    { timeout_ms: TEXT_REQUEST_TIMEOUT_MS, retries: { strategy: "none" } },
+  );
+
+  const sources = new Map<string, string>();
+  for (const step of interaction.steps ?? []) {
+    if (step.type !== "model_output") continue;
+    for (const content of step.content ?? []) {
+      if (content.type !== "text") continue;
+      for (const annotation of content.annotations ?? []) {
+        if (annotation.type !== "url_citation" || !annotation.url) continue;
+        sources.set(annotation.url, annotation.title?.trim() || annotation.url);
+      }
+    }
+  }
+
+  const answer = interaction.output_text?.trim() || "Não encontrei uma resposta útil para essa pesquisa.";
+  if (sources.size === 0) {
+    return `${answer}\n\nNão foram devolvidas citações verificáveis pela pesquisa.`;
+  }
+  return `${answer}\n\nFontes consultadas:\n${[...sources]
+    .slice(0, 5)
+    .map(([url, title]) => `• ${title}: ${url}`)
+    .join("\n")}`;
+}
+
 export function getSupportedAudioMimeType(
   mimeType: string | null | undefined,
 ): string | undefined {

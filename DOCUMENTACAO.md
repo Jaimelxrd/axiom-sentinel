@@ -429,3 +429,40 @@ O projecto será considerado concluído quando:
 ---
 
 **Princípio de desenvolvimento:** cada funcionalidade deve ser compreendida, implementada, testada e validada antes de avançar. O objectivo não é apenas construir um bot, mas aprender a desenvolver uma aplicação backend real utilizando TypeScript e ferramentas modernas.
+
+# Expansao multifuncional (2026-12-26)
+
+## Menu e comandos
+
+O menu agrupa capacidades activas em AI Intelligence, Media Lab, Smart Tools, System Status, My Profile e Owner Control. Abre submenus com !menu ai, !menu media, !menu tools, !menu status, !menu profile e !menu owner (JID autorizado). O menu principal nao inclui assinatura de autoria; apenas !ajuda mostra a linha discreta de autoria. Respostas comuns usam moldura sem assinatura.
+
+Comandos globais: !menu, !ajuda, !cancelar, !sair, !status, !ping, !perfil e !owner. !sair limpa o historico persistido Gemini. Atalhos numericos ainda podem abrir categorias principais, mas pedidos em linguagem natural continuam aceites.
+
+## Funcionalidades e estado real
+
+- Gemini: conversa persistente por utilizador/conversa; transcricao de audio; resumo de texto, traducao e ajuda de programacao; pesquisa Google Search com citacoes via Gemini. A pesquisa externa nao foi testada nesta validacao local. O bot nao guarda o historico de mensagens WhatsApp, portanto nao promete resumir uma conversa que nao tenha recebido como texto.
+- Calculadora: parser aritmetico proprio, sem eval, com percentagens, descontos, raizes, parenteses e limites numericos.
+- Figurinhas: conversao de imagem para WebP 512x512 por sharp, limite de entrada 20 MB e saida 1 MB.
+- Downloads: so aparecem quando yt-dlp e FFmpeg podem executar. Aceita HTTPS em YouTube, Vimeo e TikTok; sem cookies, playlists, sessao privada ou paywall; limite de 10 minutos e 50 MiB. Estes binarios nao existem no ambiente local auditado, por isso a opcao esta oculta.
+- Tarefas e lembretes: exigem a migracao Supabase. Tarefas podem ser criadas/listadas/concluidas/canceladas; lembretes podem ser criados/listados/cancelados por ID. Edicao por linguagem natural ainda nao esta implementada.
+- Owner Control: exige correspondencia exacta com BOT_OWNER_JID; mostra contagens agregadas e diagnostico sem dados individuais. Reinicio remoto nao e suportado.
+- Perfil: mostra nome/data e contagens pessoais quando o esquema esta activo. Preferencias e historico detalhado nao estao implementados.
+
+## Variaveis de ambiente novas
+
+BOT_OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH definem caminhos opcionais; DEFAULT_TIMEZONE define o fuso IANA (por omissao Africa/Maputo). As variaveis Gemini e Supabase existentes mantem-se. Nunca copiar credenciais para .env.example.
+
+## Migracao e deploy
+
+A migracao supabase/migrations/20261226180000_add_productivity_and_usage.sql cria tabelas de tarefas, lembretes e utilizacao com RLS, indices e permissoes service_role, e amplia a constraint de estados de conversa. Foi criada localmente e NAO aplicada a producao. Aplicar apenas depois de rever a ligacao e o dry-run.
+
+O scheduler de lembretes vive no processo Baileys e consulta a base a cada 30 segundos. Se o processo for suspenso/desligado, os avisos atrasam ate voltar; um worker sempre activo e necessario para entrega pontual. Baileys grava a sessao em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estrategia segura de credenciais. Nao foi encontrada configuracao de deploy concreta neste repositorio.
+
+## Validar localmente
+
+```powershell
+npm.cmd test
+npm.cmd start
+```
+
+Os testes usam Node test runner e nao fazem chamadas pagas a Gemini ou Supabase. Antes de usar tarefas/lembretes, aplicar a migracao num ambiente revisto; antes de usar downloads, instalar yt-dlp e FFmpeg.

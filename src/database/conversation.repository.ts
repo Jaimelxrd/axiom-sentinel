@@ -9,7 +9,7 @@ interface ConversationRow {
 }
 
 export type InteractionMode = "navigation" | "chat";
-export type PendingAction = "transcribe_audio" | null;
+export type PendingAction = "transcribe_audio" | "create_sticker" | "download_video" | null;
 
 export interface ConversationState {
   interaction_mode: InteractionMode;

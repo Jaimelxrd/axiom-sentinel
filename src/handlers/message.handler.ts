@@ -7,9 +7,11 @@
 } from "@whiskeysockets/baileys";
 import {
   buildMainMenuMessage,
+  renderSubmenu,
   renderBotReply,
   renderHelp,
   renderMainMenu,
+  type MenuSection,
 } from "../commands/command.handler.js";
 import {
   getConversationState,
@@ -30,6 +32,21 @@ import {
   type UserTextDecision,
 } from "../services/ai.service.js";
 import { getIdentityQuestionReply } from "../services/identity.service.js";
+import { getFeatureCapabilities } from "../services/capabilities.service.js";
+import { calculateRequest } from "../services/calculator.service.js";
+import { runAiTask, searchWeb } from "../services/ai.service.js";
+import { createSticker } from "../services/sticker.service.js";
+import { downloadPublicVideo } from "../services/video-download.service.js";
+import { handleTaskRequest, parseTaskRequest } from "../services/task.service.js";
+import {
+  cancelReminder,
+  listReminders,
+  recordUsage,
+} from "../database/productivity.repository.js";
+import { createReminderFromText } from "../services/reminder.service.js";
+import { getSystemStatus, getPingResult } from "../services/system.service.js";
+import { renderPersonalProfile } from "../services/profile.service.js";
+import { getOwnerDashboard } from "../services/owner.service.js";
 
 const MAX_REMEMBERED_MESSAGES = 5_000;
 const GROUP_JID_SUFFIX = "@g.us";
@@ -52,67 +69,120 @@ class AudioSizeLimitError extends Error {}
 
 function getTextContent(message: WAMessage): string | undefined {
   const content = normalizeMessageContent(message.message);
-  const text = content?.conversation ?? content?.extendedTextMessage?.text;
+  const text =
+    content?.conversation ??
+    content?.extendedTextMessage?.text ??
+    content?.imageMessage?.caption ??
+    content?.videoMessage?.caption;
   return text?.trim() || undefined;
 }
 
-function getMenuSelection(message: WAMessage):
+type MenuSelection =
+  | `section_${MenuSection}`
   | "chat"
   | "transcribe_audio"
+  | "create_sticker"
   | "download_video"
-  | "process_media"
   | "help"
-  | "games"
-  | undefined {
+  | "profile"
+  | "status"
+  | "owner";
+
+function getMenuSelection(message: WAMessage): MenuSelection | undefined {
   const response = getInteractiveResponse(message);
   if (response?.type !== "list" && response?.type !== "native_flow") {
     return undefined;
   }
 
-  const menuSelections: Record<
-    string,
-    | "chat"
-    | "transcribe_audio"
-    | "download_video"
-    | "process_media"
-    | "help"
-    | "games"
-  > = {
+  const menuSelections: Record<string, MenuSelection> = {
+    menu_section_ai: "section_ai",
+    menu_section_media: "section_media",
+    menu_section_tools: "section_tools",
+    menu_section_status: "section_status",
+    menu_section_profile: "section_profile",
+    menu_section_owner: "section_owner",
     menu_chat: "chat",
     menu_transcribe_audio: "transcribe_audio",
     menu_download_video: "download_video",
-    menu_process_media: "process_media",
+    menu_create_sticker: "create_sticker",
     menu_help: "help",
-    menu_games: "games",
+    menu_profile: "profile",
+    menu_status: "status",
+    menu_owner: "owner",
   };
   return response.id ? menuSelections[response.id] : undefined;
 }
 
-function getNumberedMenuSelection(text: string | undefined):
-  | "chat"
-  | "transcribe_audio"
-  | "download_video"
-  | "process_media"
-  | "help"
-  | "games"
-  | undefined {
-  const numberedSelections: Record<
-    string,
-    | "chat"
-    | "transcribe_audio"
-    | "download_video"
-    | "process_media"
-    | "help"
-    | "games"
-  > = {
-    "1": "chat",
-    "2": "transcribe_audio",
-    "3": "download_video",
-    "4": "process_media",
-    "5": "games",
+function getNumberedMenuSelection(text: string | undefined): MenuSelection | undefined {
+  const numberedSelections: Record<string, MenuSelection> = {
+    "1": "section_ai",
+    "2": "section_media",
+    "3": "section_tools",
+    "4": "section_status",
+    "5": "section_profile",
     "6": "help",
   };
   return text ? numberedSelections[text.trim()] : undefined;
+}
+
+function getMenuSection(text: string | undefined): MenuSection | undefined {
+  const normalized = text?.trim().toLowerCase();
+  const match = normalized?.match(/^!menu\s+(ai|media|tools|status|profile|perfil|owner)$/);
+  if (!match) return undefined;
+  return match[1] === "perfil" ? "profile" : match[1] as MenuSection;
+}
+
+function getWebSearchQuery(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  const match = text.trim().match(
+    /^(?:!pesquisar|!search|pesquisa(?: na internet)?|procura na internet|search the web)\s+(.+)$/i,
+  );
+  return match?.[1]?.trim();
+}
+
+function getRequestedAiTask(text: string | undefined):
+  | { task: "summarize"; input: string }
+  | { task: "translate"; input: string }
+  | { task: "programming"; input: string }
+  | undefined {
+  if (!text) return undefined;
+  const summary = text.match(/^!resumir\s+(.+)$/is);
+  if (summary) return { task: "summarize", input: summary[1]!.trim() };
+
+  const translation = text.match(/^!traduzir\s+(?:para\s+)?([^|]+)\|\s*([\s\S]+)$/i);
+  if (translation) {
+    return {
+      task: "translate",
+      input: `Idioma de destino: ${translation[1]!.trim()}\n\nTexto:\n${translation[2]!.trim()}`,
+    };
+  }
+
+  const programming = text.match(/^!codigo\s+(.+)$/is);
+  if (programming) return { task: "programming", input: programming[1]!.trim() };
+
+  const naturalSummary = text.match(/^(?:resume|resumir|faz um resumo de|faz um resumo do texto)\s*(?:isto|isso|o seguinte texto)?\s*[:\n-]\s*([\s\S]+)$/i);
+  if (naturalSummary) return { task: "summarize", input: naturalSummary[1]!.trim() };
+
+  const naturalTranslation = text.match(/^(?:traduz|traduza)\s+(?:isto\s+)?para\s+([^:\n]+)\s*[:\n]\s*([\s\S]+)$/i);
+  if (naturalTranslation) {
+    return {
+      task: "translate",
+      input: `Idioma de destino: ${naturalTranslation[1]!.trim()}\n\nTexto:\n${naturalTranslation[2]!.trim()}`,
+    };
+  }
+
+  const naturalProgramming = text.match(/^(?:explica|corrige|analisa)\s+(?:este\s+)?(?:erro|c[oó]digo)\s*[:\n]\s*([\s\S]+)$/i);
+  if (naturalProgramming) return { task: "programming", input: naturalProgramming[1]!.trim() };
+  return undefined;
+}
+
+function getVideoUrl(text: string | undefined): string | undefined {
+  if (!text) return undefined;
+  if (/^!video\s+/i.test(text)) return text.replace(/^!video\s+/i, "").trim();
+  if (/\b(baixa|descarrega|download)\b/i.test(text)) {
+    return text.match(/https:\/\/\S+/i)?.[0]?.replace(/[),.;]+$/, "");
+  }
+  return undefined;
 }
 
 function rememberMessage(messageId: string): void {
@@ -168,9 +238,11 @@ async function sendMainMenu(
   isGroup: boolean,
   message: WAMessage | undefined,
   displayName: string,
+  userJid: string,
 ): Promise<void> {
-  const menuMessage = buildMainMenuMessage(displayName);
-  const textMenu = renderMainMenu(displayName);
+  const capabilities = await getFeatureCapabilities(userJid);
+  const menuMessage = buildMainMenuMessage(displayName, capabilities);
+  const textMenu = renderMainMenu(displayName, capabilities);
   let sentText: WAMessage | undefined;
   if (isGroup && message) {
     sentText = await socket.sendMessage(
@@ -203,6 +275,34 @@ async function sendMainMenu(
       error instanceof Error ? error.message : "Unknown error.",
     );
   }
+}
+
+async function sendSubmenu(
+  socket: WASocket,
+  chatId: string,
+  isGroup: boolean,
+  message: WAMessage,
+  userJid: string,
+  section: MenuSection,
+): Promise<void> {
+  const capabilities = await getFeatureCapabilities(userJid);
+  if (section === "owner" && !capabilities.owner) {
+    await sendReply(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      "Sem autorização. OWNER CONTROL exige o JID do proprietário configurado.",
+    );
+    return;
+  }
+  await sendReply(
+    socket,
+    chatId,
+    isGroup,
+    message,
+    renderSubmenu(section, capabilities),
+  );
 }
 
 async function downloadAudioWithinLimit(
@@ -304,9 +404,9 @@ function getDecisionReply(
     case "transcribe_audio":
       return "Claro! Envia a mensagem de áudio que queres transcrever.";
     case "download_video":
-      return "O download de vídeos ainda está em desenvolvimento. Aviso-te quando estiver disponível.";
+      return "Envia um link HTTPS público de YouTube, Vimeo ou TikTok. Não consigo aceder a conteúdo privado, autenticado ou pago.";
     case "media_processing":
-      return "O processamento multimédia ainda está em desenvolvimento.";
+      return "Envia uma imagem para eu preparar uma figurinha. Podes cancelar com !cancelar.";
     case "unknown":
       return decision.reply;
     case "name_valid":
@@ -382,6 +482,7 @@ async function handlePendingOnboarding(
       false,
       undefined,
       decision.preferredName,
+      userJid,
     );
     return;
   }
@@ -422,7 +523,7 @@ async function handleReadyUser(
         message,
         "✦ Saíste do modo de conversa com IA. Podes voltar quando quiseres.",
       );
-      await sendMainMenu(socket, chatId, isGroup, message, displayName);
+      await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
     } else {
       await sendReply(
         socket,
@@ -436,11 +537,38 @@ async function handleReadyUser(
   }
 
   if (normalizedText === "!menu") {
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+    await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
+    return;
+  }
+  const requestedSection = getMenuSection(text);
+  if (requestedSection) {
+    await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
     return;
   }
   if (normalizedText === "!ajuda" || normalizedText === "!help") {
-    await sendReply(socket, chatId, isGroup, message, renderHelp(displayName));
+    const capabilities = await getFeatureCapabilities(userJid);
+    await sendReply(socket, chatId, isGroup, message, renderHelp(displayName, capabilities));
+    return;
+  }
+  if (normalizedText === "!status") {
+    await sendReply(socket, chatId, isGroup, message, await getSystemStatus());
+    return;
+  }
+  if (normalizedText === "!ping") {
+    await sendReply(socket, chatId, isGroup, message, getPingResult(process.hrtime.bigint()));
+    return;
+  }
+  if (normalizedText === "!perfil") {
+    await sendReply(socket, chatId, isGroup, message, await renderPersonalProfile(profile));
+    return;
+  }
+  if (normalizedText === "!owner" || normalizedText === "!admin") {
+    const capabilities = await getFeatureCapabilities(userJid);
+    if (!capabilities.owner) {
+      await sendReply(socket, chatId, isGroup, message, "Sem autorização. Esta operação exige o JID do proprietário configurado em BOT_OWNER_JID.");
+      return;
+    }
+    await sendReply(socket, chatId, isGroup, message, await getOwnerDashboard());
     return;
   }
   if (normalizedText === "!cancelar") {
@@ -473,6 +601,18 @@ async function handleReadyUser(
 
   const menuSelection =
     getMenuSelection(message) ?? getNumberedMenuSelection(text);
+
+  if (menuSelection?.startsWith("section_")) {
+    await sendSubmenu(
+      socket,
+      chatId,
+      isGroup,
+      message,
+      userJid,
+      menuSelection.slice("section_".length) as MenuSection,
+    );
+    return;
+  }
 
   const identityReply = getIdentityQuestionReply(text, displayName || null);
   if (identityReply) {
@@ -508,17 +648,26 @@ async function handleReadyUser(
     );
     return;
   }
-  if (menuSelection === "download_video" || menuSelection === "process_media") {
+  if (menuSelection === "create_sticker") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: state.interaction_mode,
+      pending_action: "create_sticker",
+    });
+    await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
+    return;
+  }
+  if (menuSelection === "download_video") {
+    await saveConversationState(conversationKey, {
+      interaction_mode: state.interaction_mode,
+      pending_action: "download_video",
+    });
     await sendReply(
       socket,
       chatId,
       isGroup,
       message,
-      menuSelection === "download_video"
-        ? "O download de vídeos ainda está em desenvolvimento. Aviso-te quando estiver disponível."
-        : "O processamento multimédia ainda está em desenvolvimento.",
+      "Envia um link HTTPS público de YouTube, Vimeo ou TikTok. Não consigo aceder a conteúdo privado, autenticado ou pago.",
     );
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
     return;
   }
   if (menuSelection === "help") {
@@ -527,18 +676,34 @@ async function handleReadyUser(
       chatId,
       isGroup,
       message,
-      renderHelp(displayName),
+      renderHelp(displayName, await getFeatureCapabilities(userJid)),
     );
     return;
   }
-  if (menuSelection === "games") {
-    await sendReply(
-      socket,
-      chatId,
-      isGroup,
-      message,
-      "Os jogos estão planeados e estarão disponíveis em breve!",
-    );
+
+  if (content?.imageMessage && (
+    state.pending_action === "create_sticker" ||
+    /^!sticker\b/i.test(text ?? "") ||
+    /figurinha|sticker/i.test(text ?? "")
+  )) {
+    try {
+      const image = Buffer.from(await downloadMediaMessage(message, "buffer", {}, {
+        logger: socket.logger,
+        reuploadRequest: socket.updateMediaMessage,
+      }));
+      const sticker = await createSticker(image);
+      await socket.sendMessage(chatId, { sticker }, isGroup ? { quoted: message } : undefined);
+      await recordUsage(userJid, "create_sticker");
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Não consegui criar a figurinha a partir desta imagem.");
+    } finally {
+      await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: null });
+    }
+    return;
+  }
+  if (normalizedText === "!sticker") {
+    await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: "create_sticker" });
+    await sendReply(socket, chatId, isGroup, message, "Envia uma imagem para eu preparar a figurinha. Podes cancelar com !cancelar.");
     return;
   }
 
@@ -546,6 +711,7 @@ async function handleReadyUser(
     let responseText: string;
     try {
       responseText = await transcribeIncomingAudio(socket, message);
+      await recordUsage(userJid, "transcribe_audio");
       if (state.pending_action === "transcribe_audio") {
         await saveConversationState(conversationKey, {
           interaction_mode: state.interaction_mode,
@@ -576,6 +742,36 @@ async function handleReadyUser(
     );
     return;
   }
+  if (state.pending_action === "create_sticker" && !content?.imageMessage) {
+    await sendReply(socket, chatId, isGroup, message, "Ainda aguardo uma imagem para criar a figurinha. Envia a imagem ou escreve !cancelar.");
+    return;
+  }
+
+  const videoUrl = getVideoUrl(text);
+  if (videoUrl || state.pending_action === "download_video") {
+    if (!videoUrl) {
+      await sendReply(socket, chatId, isGroup, message, "Ainda aguardo um link HTTPS público suportado. Escreve !cancelar para interromper.");
+      return;
+    }
+    try {
+      await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
+      const video = await downloadPublicVideo(videoUrl);
+      await socket.sendMessage(chatId, {
+        video: video.buffer,
+        mimetype: "video/mp4",
+        caption: "◈ AXIOM SENTINEL · vídeo preparado",
+      }, isGroup ? { quoted: message } : undefined);
+      await recordUsage(userJid, "download_video");
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `Não consegui descarregar esse vídeo: ${error.message}` : "Não consegui descarregar esse vídeo.");
+    } finally {
+      await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+      if (state.pending_action === "download_video") {
+        await saveConversationState(conversationKey, { interaction_mode: state.interaction_mode, pending_action: null });
+      }
+    }
+    return;
+  }
 
   if (content?.videoMessage) {
     await sendReply(
@@ -585,11 +781,80 @@ async function handleReadyUser(
       message,
       "O processamento e download de vídeos ainda estão em desenvolvimento.",
     );
-    await sendMainMenu(socket, chatId, isGroup, message, displayName);
+      await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
     return;
   }
 
   if (!text) return;
+  const taskRequest = parseTaskRequest(text);
+  if (taskRequest) {
+    try {
+      const taskReply = await handleTaskRequest(userJid, taskRequest);
+      await recordUsage(userJid, "task");
+      await sendReply(socket, chatId, isGroup, message, taskReply);
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "As tarefas estão indisponíveis. Verifica a configuração Supabase.");
+    }
+    return;
+  }
+  if (/^!lembretes$/i.test(text.trim())) {
+    try {
+      const reminders = await listReminders(userJid);
+      await sendReply(socket, chatId, isGroup, message, reminders.length
+        ? reminders.map((item) => `${new Date(item.remind_at).toLocaleString("pt-MZ", { timeZone: item.timezone })} · ${item.message}\nID: ${item.id}`).join("\n\n")
+        : "Não tens lembretes pendentes.");
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Lembretes indisponíveis.");
+    }
+    return;
+  }
+  const cancelReminderId = text.trim().match(/^!cancelar-lembrete\s+([\da-f-]{36})$/i)?.[1];
+  if (cancelReminderId) {
+    const cancelled = await cancelReminder(userJid, cancelReminderId).catch(() => null);
+    await sendReply(socket, chatId, isGroup, message, cancelled ? "Lembrete cancelado." : "Não encontrei esse lembrete pendente no teu perfil.");
+    return;
+  }
+  const reminder = await createReminderFromText(userJid, text).catch(() => undefined);
+  if (reminder) {
+    await recordUsage(userJid, "create_reminder");
+    await sendReply(socket, chatId, isGroup, message, `Lembrete criado para ${new Date(reminder.remind_at).toLocaleString("pt-MZ", { timeZone: reminder.timezone })}.\n${reminder.message}\nID: ${reminder.id}`);
+    return;
+  }
+  if (/^(?:!lembrete|lembra(?:-me)?\s)/i.test(text.trim())) {
+    await sendReply(socket, chatId, isGroup, message, "Não consegui interpretar a data e hora. Exemplo: Lembra-me amanhã às 9h de estudar Java.");
+    return;
+  }
+  const calculation = calculateRequest(text);
+  if (calculation) {
+    await recordUsage(userJid, "calculator");
+    await sendReply(socket, chatId, isGroup, message, calculation);
+    return;
+  }
+  const searchQuery = getWebSearchQuery(text);
+  if (searchQuery) {
+    try {
+      await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
+      const result = await searchWeb(searchQuery);
+      await recordUsage(userJid, "web_search");
+      await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+      await sendReply(socket, chatId, isGroup, message, result);
+    } catch (error) {
+      await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `A pesquisa falhou: ${error.message}` : "A pesquisa na internet está indisponível.");
+    }
+    return;
+  }
+  const aiTask = getRequestedAiTask(text);
+  if (aiTask) {
+    try {
+      const result = await runAiTask(aiTask.task, aiTask.input);
+      await recordUsage(userJid, aiTask.task);
+      await sendReply(socket, chatId, isGroup, message, result);
+    } catch (error) {
+      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `A tarefa de IA falhou: ${error.message}` : "A tarefa de IA está indisponível.");
+    }
+    return;
+  }
   await socket.sendPresenceUpdate("composing", chatId).catch(() => undefined);
   let responseText: string;
   try {
@@ -611,9 +876,19 @@ async function handleReadyUser(
           interaction_mode: "navigation",
           pending_action: "transcribe_audio",
         });
+      } else if (decision.intent === "download_video") {
+        await saveConversationState(conversationKey, {
+          interaction_mode: "navigation",
+          pending_action: "download_video",
+        });
+      } else if (decision.intent === "media_processing") {
+        await saveConversationState(conversationKey, {
+          interaction_mode: "navigation",
+          pending_action: "create_sticker",
+        });
       } else if (decision.intent === "menu") {
         await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-        await sendMainMenu(socket, chatId, isGroup, message, displayName);
+        await sendMainMenu(socket, chatId, isGroup, message, displayName, userJid);
         return;
       }
       responseText = getDecisionReply(decision, displayName);

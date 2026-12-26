@@ -5,6 +5,8 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import { handleIncomingMessages } from "../handlers/message.handler.js";
+import { setWhatsAppConnected } from "../services/system.service.js";
+import { startReminderScheduler } from "../services/reminder.service.js";
 
 const AUTH_DIRECTORY = "auth_info_baileys";
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
@@ -55,6 +57,8 @@ export async function startWhatsAppConnection(): Promise<void> {
 
       if (connection === "open") {
         reconnectAttempts = 0;
+        setWhatsAppConnected(true);
+        startReminderScheduler(socket);
         console.log("Ligação ao WhatsApp estabelecida.");
         return;
       }
@@ -62,6 +66,8 @@ export async function startWhatsAppConnection(): Promise<void> {
       if (connection !== "close") {
         return;
       }
+
+      setWhatsAppConnected(false);
 
       const statusCode = (lastDisconnect?.error as Boom | undefined)?.output
         ?.statusCode;
