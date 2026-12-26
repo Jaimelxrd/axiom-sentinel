@@ -3,6 +3,7 @@ import {
   getPreviousInteractionId,
   saveInteractionId,
 } from "../database/conversation.repository.js";
+import { getDeveloperContextForQuery } from "../data/developer-profile.js";
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
@@ -153,6 +154,7 @@ export function parseUserTextDecision(
 function getUserTextSystemInstruction(
   mode: UserTextMode,
   displayName?: string,
+  userInput?: string,
 ): string {
   if (mode === "awaiting_name") {
     return [
@@ -165,13 +167,17 @@ function getUserTextSystemInstruction(
     ].join(" ");
   }
 
+  const developerContext = userInput
+    ? getDeveloperContextForQuery(userInput)
+    : undefined;
+
   return [
     `És o assistente Axiom Sentinel. A pessoa chama-se ${displayName || "a pessoa"} e está na navegação do bot.`,
     "Classifica a mensagem numa destas intenções: chat, menu, transcribe_audio, download_video, media_processing ou unknown.",
     "Não classifiques números nem comandos; a aplicação trata-os localmente.",
     "Pedidos de ajuda ou para mostrar opções usam a intenção menu.",
     "Se a pessoa quiser conversar ou fizer uma pergunta, usa chat e responde de forma útil, directa e concisa. Essa resposta inicia o modo de conversa.",
-    "Se perguntarem quem te desenvolveu, responde que foste desenvolvido por Jaimelxrd. Diz que ele é um desenvolvedor que cria projectos de software e automação, incluindo o AXIOM SENTINEL, e partilha o perfil https://github.com/Jaimelxrd para explorarem os projectos. Não inventes outros dados biográficos.",
+    developerContext,
     "Se pedir transcrição, usa transcribe_audio e pede o envio de uma nota de voz numa frase curta.",
     "Se pedir download ou processamento, usa a intenção correspondente e informa cordialmente que ainda está em desenvolvimento.",
     "Se a escolha estiver ambígua ou for inválida, usa unknown e pergunta o que a pessoa pretende, mencionando !menu.",
@@ -180,12 +186,19 @@ function getUserTextSystemInstruction(
   ].join(" ");
 }
 
-function getChatSystemInstruction(displayName?: string): string {
+function getChatSystemInstruction(
+  displayName?: string,
+  userInput?: string,
+): string {
+  const developerContext = userInput
+    ? getDeveloperContextForQuery(userInput)
+    : undefined;
+
   return [
     `És o AXIOM SENTINEL, um assistente pessoal a conversar com ${displayName || "a pessoa"}.`,
     "Responde directamente ao que a pessoa disser ou perguntar, em português claro e com personalidade tecnológica, cordial e objectiva.",
     "Ajuda com explicações, programação, traduções, resumos e tarefas. Mantém o contexto da conversa.",
-    "Se perguntarem quem te desenvolveu, responde que foste desenvolvido por Jaimelxrd. Diz que ele é um desenvolvedor que cria projectos de software e automação, incluindo o AXIOM SENTINEL, e partilha o perfil https://github.com/Jaimelxrd para explorarem os projectos. Não inventes outros dados biográficos.",
+    developerContext,
     "Não mostres o menu depois de cada resposta e não inventes funcionalidades do bot.",
   ].join(" ");
 }
@@ -216,7 +229,7 @@ export async function routeUserText(
     .interactions.create({
       model,
       store: mode === "ready",
-      system_instruction: getUserTextSystemInstruction(mode, displayName),
+      system_instruction: getUserTextSystemInstruction(mode, displayName, input),
       generation_config: getModelThinkingConfig(model),
       input,
     }, {
@@ -275,7 +288,7 @@ export async function chatWithAI(
     .interactions.create({
       model,
       store: true,
-      system_instruction: getChatSystemInstruction(displayName),
+      system_instruction: getChatSystemInstruction(displayName, input),
       generation_config: getModelThinkingConfig(model),
       input,
       ...(previousInteractionId
