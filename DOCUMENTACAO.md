@@ -42,7 +42,7 @@ Durante o desenvolvimento, pretende-se aprender:
 | Runtime | Node.js | Executar a aplicação. |
 | Linguagem | TypeScript | Implementar a lógica do sistema. |
 | WhatsApp | Baileys | Receber e enviar mensagens. |
-| Inteligência artificial | Gemini API | Interpretar mensagens e gerar respostas. |
+| Inteligência artificial | Gemini API | Classificar pedidos de navegação e responder durante o modo de conversa. |
 | Base de dados | Supabase | Armazenar dados persistentes. |
 | Processamento multimédia | FFmpeg | Processar áudio e vídeo. |
 | Downloads | yt-dlp | Fazer downloads de conteúdos suportados e autorizados. |
@@ -95,6 +95,25 @@ O sistema deverá permitir armazenar informações necessárias, como configura�
 
 ## RF09 — Tratamento de erros
 O sistema deverá identificar erros de conexão, processamento, APIs e operações externas, evitando que uma falha interrompa toda a aplicação.
+
+## Experiência conversacional
+
+O bot mantém três modos por utilizador/conversa: **navegação**, **conversa com IA** e **funcionalidade activa**. O estado e a operação pendente são persistidos e associados ao JID do remetente; em grupos, cada participante mantém contexto independente.
+
+As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTINEL e terminam com instruções para voltar ao menu (`!menu`) ou sair da conversa com IA (`!sair`). O menu principal mantém a mesma orientação de navegação.
+
+- No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
+- Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
+- Conversa livre activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
+- `!ajuda` apresenta instruções e a autoria discreta; jogos ainda não são anunciados como disponíveis.
+- Quando perguntarem quem desenvolveu o bot, a IA identifica Jaimelxrd como criador e partilha o perfil `https://github.com/Jaimelxrd`, sem acrescentar factos biográficos não fornecidos.
+- O contexto profissional do criador fica centralizado em `src/data/developer-profile.ts`; o Gemini recebe apenas as secções relevantes quando a mensagem se refere ao criador, reduzindo contexto desnecessário.
+- A identidade do criador é separada da identidade do utilizador. O nome de apresentação não autentica o proprietário, e perguntas sobre a identidade do próprio utilizador usam apenas dados do seu perfil individual.
+- Perguntas directas sobre a identidade do bot e do criador recebem respostas locais determinísticas. O nome de apresentação não é incluído no prompt Gemini; a política de separação de identidades é incluída em cada chamada de texto.
+- O projecto ainda não tem autenticação de proprietário por JID nem funcionalidades administrativas; um nome ou alegação no chat não concede privilégios.
+- `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
+- A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
+- O menu oculta downloads enquanto yt-dlp e FFmpeg não estiverem instalados. Figurinhas usam `sharp`; notas de voz usam Gemini.
 
 # 6. Requisitos não funcionais
 
@@ -410,3 +429,49 @@ O projecto será considerado concluído quando:
 ---
 
 **Princípio de desenvolvimento:** cada funcionalidade deve ser compreendida, implementada, testada e validada antes de avançar. O objectivo não é apenas construir um bot, mas aprender a desenvolver uma aplicação backend real utilizando TypeScript e ferramentas modernas.
+
+# Expansao multifuncional (2026-12-26)
+
+## Menu e comandos
+
+O menu principal tem quatro áreas: Inteligência, Multimédia, Ferramentas e Conta. Abre-as com !menu ai, !menu media, !menu tools e !menu account. A Conta contém !perfil, !status e !ping. O menu principal não inclui detalhes técnicos nem assinatura de autoria; a autoria discreta aparece apenas em !ajuda.
+
+Comandos globais: !menu, !ajuda, !cancelar, !sair, !status, !ping e !perfil. !menu regressa a NAVIGATION e limpa a seleccao actual; !sair termina AI_CHAT ou FEATURE_ACTIVE e regressa a NAVIGATION. Os numeros so sao interpretados no submenu guardado em current_menu. Dentro de FEATURE_ACTIVE, qualquer numero e entrada da funcionalidade.
+
+A conversa livre requer !conversar ou a opcao 1 do submenu !menu ai.
+
+## Maquina de estados e isolamento
+
+Cada conversa directa e cada participante de grupo possui estado proprio. NAVIGATION conserva o submenu actual, mas nao encaminha texto livre para o Gemini. A seleccao numerica ou interactiva de uma funcao grava FEATURE_ACTIVE e o identificador exacto em pending_action. O dispatcher chama handlers independentes em src/handlers/feature.handler.ts para calculadora, tarefas, lembretes, traducao, resumo, pesquisa, programacao, audio, stickers e video. Entradas invalidas recebem instrucao especifica e preservam o estado.
+
+AI_CHAT e o unico estado encaminhado para chatWithAI. Funcoes especializadas podem usar servicos de IA estritamente para traduzir, resumir, pesquisar ou apoiar programacao; nao podem responder livremente nem trocar de funcao. A fila serializa mensagens por JID remetente.
+
+## Funcionalidades e estado real
+
+- Gemini: conversa persistente por utilizador/conversa; transcricao de audio; resumo de texto, traducao e ajuda de programacao; pesquisa Google Search com citacoes via Gemini. A pesquisa externa nao foi testada nesta validacao local. O bot nao guarda o historico de mensagens WhatsApp, portanto nao promete resumir uma conversa que nao tenha recebido como texto.
+- Calculadora: parser aritmetico proprio, sem eval, com percentagens, descontos, raizes, parenteses e limites numericos.
+- Figurinhas: conversao de imagem para WebP 512x512 por sharp, limite de entrada 20 MB e saida 1 MB.
+- Downloads: so aparecem quando yt-dlp e FFmpeg podem executar. Aceita HTTPS em YouTube, Vimeo e TikTok; sem cookies, playlists, sessao privada ou paywall; limite de 10 minutos e 50 MiB. Estes binarios nao existem no ambiente local auditado, por isso a opcao esta oculta.
+- Tarefas e lembretes: os fluxos interactivos persistem a etapa por utilizador. Tarefas têm título, prioridade, descrição e prazo opcional; incluem listas seleccionáveis, detalhe, pesquisa, edição confirmada, conclusão e eliminação lógica. Lembretes podem ser livres ou associados a tarefas, são filtráveis e suportam detalhe, edição e eliminação confirmadas. Concluir/eliminar uma tarefa cancela notificações futuras associadas; mudar o prazo recalcula apenas lembretes automáticos.
+- Owner Control: exige correspondencia exacta com OWNER_JID; mostra contagens agregadas e diagnostico sem dados individuais. Reinicio remoto nao e suportado.
+- Perfil: mostra nome/data e contagens pessoais quando o esquema esta activo. Preferencias e historico detalhado nao estao implementados.
+
+## Variaveis de ambiente novas
+
+OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH definem caminhos opcionais; DEFAULT_TIMEZONE define o fuso IANA (por omissao Africa/Maputo). As variaveis Gemini e Supabase existentes mantem-se. Nunca copiar credenciais para .env.example.
+
+## Migracao e deploy
+
+
+As migrações versionadas em `supabase/migrations/` até `20261227120000_expand_owner_control_panel.sql` foram aplicadas ao projecto Supabase de produção. A reorganização de produtividade acrescenta uma migração aditiva local (`20261228140000_reorganize_productivity_flows.sql`) para campos de tarefa/lembrete, fluxo persistido, histórico de entrega e funções transaccionais do agendador. Esta última ainda precisa de dry-run, revisão e aplicação no projecto antes de activar a nova versão do bot.
+
+O scheduler consulta o Supabase a cada 30 segundos e reclama os avisos de forma atómica, com histórico, tentativas controladas e recuperação de reclamações expiradas. A operação evita envios concorrentes; uma falha de processo exactamente entre o envio WhatsApp e a confirmação Supabase ainda pode causar repetição. Se o processo estiver desligado, os avisos atrasam até reiniciar. Baileys grava a sessão em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estratégia segura de credenciais. Não foi encontrada configuração de deploy concreta neste repositório.
+
+## Validar localmente
+
+```powershell
+npm.cmd test
+npm.cmd start
+```
+
+Os testes usam Node test runner e nao fazem chamadas pagas a Gemini ou Supabase. Antes de usar tarefas/lembretes, aplicar a migracao num ambiente revisto; antes de usar downloads, instalar yt-dlp e FFmpeg.

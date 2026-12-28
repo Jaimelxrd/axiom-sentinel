@@ -5,6 +5,9 @@ import makeWASocket, {
 } from "@whiskeysockets/baileys";
 import qrcode from "qrcode-terminal";
 import { handleIncomingMessages } from "../handlers/message.handler.js";
+import { setWhatsAppAuthenticated, setWhatsAppConnected } from "../services/system.service.js";
+import { startReminderScheduler } from "../services/reminder.service.js";
+import { setOwnerAlertSocket, recordServiceHealth } from "../services/owner-alert.service.js";
 
 const AUTH_DIRECTORY = "auth_info_baileys";
 const INITIAL_RECONNECT_DELAY_MS = 1_000;
@@ -34,10 +37,15 @@ function scheduleReconnect(): void {
 export async function startWhatsAppConnection(): Promise<void> {
   try {
     const { state, saveCreds } = await useMultiFileAuthState(AUTH_DIRECTORY);
+    setWhatsAppConnected(false, state.creds.registered);
     const socket = makeWASocket({ auth: state });
+    setOwnerAlertSocket(socket);
     let reconnectScheduled = false;
 
-    socket.ev.on("creds.update", saveCreds);
+    socket.ev.on("creds.update", () => {
+      void saveCreds();
+      setWhatsAppAuthenticated(state.creds.registered);
+    });
     socket.ev.on("messages.upsert", (event) => {
       if (event.type !== "notify") {
         return;
@@ -55,6 +63,9 @@ export async function startWhatsAppConnection(): Promise<void> {
 
       if (connection === "open") {
         reconnectAttempts = 0;
+        setWhatsAppConnected(true, state.creds.registered);
+        void recordServiceHealth("WhatsApp", true, "A ligação foi estabelecida.");
+        startReminderScheduler(socket);
         console.log("Ligação ao WhatsApp estabelecida.");
         return;
       }
@@ -62,6 +73,9 @@ export async function startWhatsAppConnection(): Promise<void> {
       if (connection !== "close") {
         return;
       }
+
+      setWhatsAppConnected(false, state.creds.registered);
+      void recordServiceHealth("WhatsApp", false, "A sessão WhatsApp perdeu a ligação.");
 
       const statusCode = (lastDisconnect?.error as Boom | undefined)?.output
         ?.statusCode;
