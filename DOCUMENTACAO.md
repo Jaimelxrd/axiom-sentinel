@@ -42,7 +42,7 @@ Durante o desenvolvimento, pretende-se aprender:
 | Runtime | Node.js | Executar a aplicação. |
 | Linguagem | TypeScript | Implementar a lógica do sistema. |
 | WhatsApp | Baileys | Receber e enviar mensagens. |
-| Inteligência artificial | Gemini API | Interpretar mensagens e gerar respostas. |
+| Inteligência artificial | Gemini API | Classificar pedidos de navegação e responder durante o modo de conversa. |
 | Base de dados | Supabase | Armazenar dados persistentes. |
 | Processamento multimédia | FFmpeg | Processar áudio e vídeo. |
 | Downloads | yt-dlp | Fazer downloads de conteúdos suportados e autorizados. |
@@ -95,6 +95,25 @@ O sistema deverá permitir armazenar informações necessárias, como configura�
 
 ## RF09 — Tratamento de erros
 O sistema deverá identificar erros de conexão, processamento, APIs e operações externas, evitando que uma falha interrompa toda a aplicação.
+
+## Experiência conversacional
+
+O bot mantém dois modos por conversa: **navegação** e **conversa com IA**. O modo e uma operação pendente são associados à chave da conversa; em grupos, essa chave inclui o participante, mantendo o estado individual.
+
+As respostas de texto são apresentadas dentro da moldura visual do AXIOM SENTINEL e terminam com instruções para voltar ao menu (`!menu`) ou sair da conversa com IA (`!sair`). O menu principal mantém a mesma orientação de navegação.
+
+- No modo de navegação, números, botões e comandos conhecidos são tratados localmente, sem chamada à Gemini.
+- Texto livre no modo de navegação pode ser classificado pela Gemini para identificar uma funcionalidade ou dar feedback cordial quando a intenção não for clara.
+- A opção de conversa activa o modo IA. As mensagens seguintes recebem respostas da Gemini e mantêm o contexto, até `!sair`.
+- A opção 5 informa que os jogos serão adicionados futuramente; a opção 6 apresenta instruções de ajuda.
+- Quando perguntarem quem desenvolveu o bot, a IA identifica Jaimelxrd como criador e partilha o perfil `https://github.com/Jaimelxrd`, sem acrescentar factos biográficos não fornecidos.
+- O contexto profissional do criador fica centralizado em `src/data/developer-profile.ts`; o Gemini recebe apenas as secções relevantes quando a mensagem se refere ao criador, reduzindo contexto desnecessário.
+- A identidade do criador é separada da identidade do utilizador. O nome de apresentação não autentica o proprietário, e perguntas sobre a identidade do próprio utilizador usam apenas dados do seu perfil individual.
+- Perguntas directas sobre a identidade do bot e do criador recebem respostas locais determinísticas. O nome de apresentação não é incluído no prompt Gemini; a política de separação de identidades é incluída em cada chamada de texto.
+- O projecto ainda não tem autenticação de proprietário por JID nem funcionalidades administrativas; um nome ou alegação no chat não concede privilégios.
+- `!menu` e `!ajuda` apresentam navegação ou instruções sem terminar o modo IA.
+- A opção de transcrição guarda a operação pendente `transcribe_audio`. O bot aguarda uma nota de voz; `!cancelar` limpa essa espera.
+- As opções de download de vídeo e processamento multimédia devem continuar identificadas como estando em desenvolvimento enquanto não forem implementadas.
 
 # 6. Requisitos não funcionais
 
