@@ -6,11 +6,19 @@ import {
   listDueReminders,
   markReminderSent,
   recordMessageActivity,
+  updateReminder,
   type BotReminder,
 } from "../database/productivity.repository.js";
 import { recordWhatsAppMessage } from "./system.service.js";
 
 export interface ParsedReminder {
+  message: string;
+  remindAt: Date;
+  timezone: string;
+}
+
+export interface ParsedReminderEdit {
+  id: string;
   message: string;
   remindAt: Date;
   timezone: string;
@@ -156,6 +164,29 @@ export async function createReminderFromText(
   const parsed = parseReminderRequest(text);
   if (!parsed) return undefined;
   return createReminder(userJid, parsed.message, parsed.remindAt, parsed.timezone);
+}
+
+export function parseReminderEditRequest(
+  text: string,
+  timezone = process.env.DEFAULT_TIMEZONE?.trim() || "Africa/Maputo",
+  now = new Date(),
+): ParsedReminderEdit | undefined {
+  const match = text.trim().match(
+    /^(?:!editar-lembrete|!edit-reminder|(?:edita|editar|altera|alterar|muda|mudar)\s+(?:o\s+)?lembrete)\s+([\da-f]{8}-[\da-f]{4}-[\da-f]{4}-[\da-f]{4}-[\da-f]{12})\s*(?:\|\s*|(?:para|com)\s+)(.+)$/i,
+  );
+  if (!match) return undefined;
+  const parsed = parseReminderRequest(match[2]!, timezone, now);
+  if (!parsed) return undefined;
+  return { id: match[1]!, ...parsed };
+}
+
+export async function updateReminderFromText(
+  userJid: string,
+  text: string,
+): Promise<BotReminder | null | undefined> {
+  const parsed = parseReminderEditRequest(text);
+  if (!parsed) return undefined;
+  return updateReminder(userJid, parsed.id, parsed.message, parsed.remindAt, parsed.timezone);
 }
 
 let schedulerTimer: ReturnType<typeof setInterval> | undefined;

@@ -149,6 +149,25 @@ export async function setTaskStatus(
   return data;
 }
 
+export async function updateTaskDescription(
+  userJid: string,
+  taskId: string,
+  description: string,
+): Promise<BotTask | null> {
+  const value = description.trim();
+  if (!value || value.length > 1_000) throw new Error("Invalid task description.");
+  const { data, error } = await requireSupabase()
+    .from("bot_tasks")
+    .update({ description: value, updated_at: new Date().toISOString() })
+    .eq("id", taskId)
+    .eq("user_jid", userJid)
+    .eq("status", "pending")
+    .select("id, user_jid, description, status, created_at, updated_at, completed_at")
+    .maybeSingle<BotTask>();
+  if (error) throw error;
+  return data;
+}
+
 export async function createReminder(
   userJid: string,
   message: string,
@@ -201,6 +220,29 @@ export async function cancelReminder(
   const { data, error } = await requireSupabase()
     .from("bot_reminders")
     .update({ status: "cancelled" })
+    .eq("id", reminderId)
+    .eq("user_jid", userJid)
+    .eq("status", "pending")
+    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
+    .maybeSingle<BotReminder>();
+  if (error) throw error;
+  return data;
+}
+
+export async function updateReminder(
+  userJid: string,
+  reminderId: string,
+  message: string,
+  remindAt: Date,
+  timezone: string,
+): Promise<BotReminder | null> {
+  const value = message.trim();
+  if (!value || value.length > 1_000 || !Number.isFinite(remindAt.getTime()) || remindAt.getTime() <= Date.now()) {
+    throw new Error("Invalid reminder update.");
+  }
+  const { data, error } = await requireSupabase()
+    .from("bot_reminders")
+    .update({ message: value, remind_at: remindAt.toISOString(), timezone })
     .eq("id", reminderId)
     .eq("user_jid", userJid)
     .eq("status", "pending")

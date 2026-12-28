@@ -21,7 +21,7 @@ import {
   getSupportedAudioMimeType,
   MAX_TRANSCRIPTION_AUDIO_BYTES,
 } from "../services/ai.service.js";
-import { createReminderFromText } from "../services/reminder.service.js";
+import { createReminderFromText, parseReminderEditRequest, updateReminderFromText } from "../services/reminder.service.js";
 import { createSticker } from "../services/sticker.service.js";
 import { downloadPublicVideo } from "../services/video-download.service.js";
 import { handleTaskRequest, parseTaskRequest } from "../services/task.service.js";
@@ -148,7 +148,7 @@ async function handleTasksFeature(context: ActiveFeatureContext): Promise<void> 
   const { text, userJid, sendReply } = context;
   const request = text ? parseTaskRequest(text) : undefined;
   if (!request) {
-    await sendReply("Entrada inválida para tarefas. Envia uma acção de tarefa, por exemplo: cria tarefa estudar Java ou !tarefas. Usa !menu para sair.");
+    await sendReply("Entrada inválida para tarefas. Podes criar/listar/concluir/cancelar ou editar com !editar-tarefa <ID> | nova descrição. Usa !menu para sair.");
     return;
   }
   try {
@@ -183,10 +183,26 @@ async function handleRemindersFeature(context: ActiveFeatureContext): Promise<vo
     await sendReply(cancelled ? "Lembrete cancelado." : "Não encontrei esse lembrete pendente no teu perfil.");
     return;
   }
+  const editRequest = parseReminderEditRequest(text);
+  if (editRequest) {
+    try {
+      const updated = await updateReminderFromText(userJid, text);
+      if (!updated) {
+        await sendReply("Não encontrei um lembrete pendente com esse ID no teu perfil.");
+        return;
+      }
+      await recordUsage(userJid, "create_reminder");
+      await sendReply(`Lembrete actualizado para ${new Date(updated.remind_at).toLocaleString("pt-MZ", { timeZone: updated.timezone })}.\n${updated.message}\nID: ${updated.id}`);
+    } catch (error) {
+      await recordUsageResult(userJid, "create_reminder", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
+      await sendReply(error instanceof Error ? error.message : "Não consegui actualizar o lembrete.");
+    }
+    return;
+  }
   const reminder = await createReminderFromText(userJid, text).catch(() => undefined);
   if (!reminder) {
     await recordUsageResult(userJid, "create_reminder", "failed", { errorCode: "invalid_request" });
-    await sendReply("Entrada inválida para lembretes. Exemplo: lembra-me amanhã às 9h de estudar Java. Usa !menu para sair.");
+    await sendReply("Entrada inválida para lembretes. Exemplo: lembra-me amanhã às 9h de estudar Java; para editar: !editar-lembrete <ID> | amanhã às 10h de estudar. Usa !menu para sair.");
     return;
   }
   await recordUsage(userJid, "create_reminder");

@@ -29,3 +29,10 @@ O painel `!admin` exige que `OWNER_JID` contenha o JID WhatsApp canónico do pro
 - `!admin errors`, `!admin logs`, `!admin alerts`, `!admin help`
 
 As métricas de mensagens começam quando esta migration e a versão instrumentada estiverem ativas. Latências e contagens de chamadas de serviços são métricas observadas desde o arranque atual do processo; não representam histórico anterior.
+
+## Editar tarefas e lembretes
+
+- `!editar-tarefa <ID> | nova descrição` altera uma tarefa pendente do próprio utilizador.
+- `!editar-lembrete <ID> | amanhã às 10h de nova descrição` altera a mensagem e o próximo horário de um lembrete pendente do próprio utilizador.
+
+As operações incluem sempre o JID remetente e o estado `pending` no filtro da actualização. Não é necessária uma nova migration para estas edições.

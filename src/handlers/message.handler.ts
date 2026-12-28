@@ -44,7 +44,7 @@ import {
   recordUsage,
   recordUsageResult,
 } from "../database/productivity.repository.js";
-import { createReminderFromText } from "../services/reminder.service.js";
+import { createReminderFromText, parseReminderEditRequest } from "../services/reminder.service.js";
 import { getSystemStatus, getPingResult } from "../services/system.service.js";
 import { renderPersonalProfile } from "../services/profile.service.js";
 import { isOwnerCommand, runOwnerCommand } from "../services/owner.service.js";
@@ -648,9 +648,15 @@ async function handleReadyUser(
     "!sticker": "create_sticker",
     "!video": "download_video",
   };
+  const directTaskEdit = text && /^!editar-tarefa\b/i.test(text.trim()) ? parseTaskRequest(text) : undefined;
+  const directReminderEdit = text && /^!editar-lembrete\b/i.test(text.trim()) ? parseReminderEditRequest(text) : undefined;
   const directVideoPayload = text?.trim().match(/^!video\s+(.+)$/i)?.[1];
   const directAction = directVideoPayload
     ? "download_video"
+    : directTaskEdit
+      ? "tasks"
+      : directReminderEdit
+        ? "reminders"
     : normalizedText ? directFeatureCommands[normalizedText] : undefined;
   const featureActions: Partial<Record<MenuAction, Exclude<PendingAction, null>>> = {
     summarize_text: "summarize_text",
@@ -695,10 +701,23 @@ async function handleReadyUser(
       });
       return;
     }
+    if (directTaskEdit || directReminderEdit) {
+      await handleActiveFeature(selectedFeature, {
+        socket,
+        chatId,
+        userJid,
+        isGroup,
+        message,
+        text,
+        conversationKey,
+        sendReply: (replyText) => sendReply(socket, chatId, isGroup, message, replyText),
+      });
+      return;
+    }
     const prompts: Record<Exclude<PendingAction, null>, string> = {
       calculator: "Calculadora activa. Envia uma expressão matemática. Exemplo: 3 + 4.",
-      tasks: "Gestão de tarefas activa. Podes criar, listar, concluir ou cancelar uma tarefa.",
-      reminders: "Lembretes activos. Diz o que queres lembrar e quando.",
+      tasks: "Gestão de tarefas activa. Podes criar, listar, concluir, cancelar ou editar: !editar-tarefa <ID> | nova descrição.",
+      reminders: "Lembretes activos. Cria/lista/cancela ou edita: !editar-lembrete <ID> | amanhã às 10h de nova descrição.",
       translate: "Tradução activa. Envia o texto e o idioma de destino.",
       summarize_text: "Resumo activo. Envia o texto que queres resumir.",
       summarize_conversation: "Vou resumir o contexto da conversa com IA que está guardado.",
@@ -752,7 +771,7 @@ async function handleReadyUser(
   }
 
   const explicitFeatureCommand = Boolean(
-    normalizedText && /^(?:!sticker|!video(?:\s|$)|!resumir(?:-conversa)?(?:\s|$)|!traduzir(?:\s|$)|!pesquisar(?:\s|$)|!search(?:\s|$)|!tarefa(?:s)?(?:\s|$)|!task(?:s)?(?:\s|$)|!concluir(?:\s|$)|!complete(?:\s|$)|!apagar-tarefa(?:\s|$)|!cancelar-tarefa(?:\s|$)|!cancel-task(?:\s|$)|!lembrete(?:s)?(?:\s|$)|!cancelar-lembrete(?:\s|$)|!calcular(?:\s|$))/.test(normalizedText),
+    normalizedText && /^(?:!sticker|!video(?:\s|$)|!resumir(?:-conversa)?(?:\s|$)|!traduzir(?:\s|$)|!pesquisar(?:\s|$)|!search(?:\s|$)|!tarefa(?:s)?(?:\s|$)|!task(?:s)?(?:\s|$)|!concluir(?:\s|$)|!complete(?:\s|$)|!apagar-tarefa(?:\s|$)|!cancelar-tarefa(?:\s|$)|!cancel-task(?:\s|$)|!editar-tarefa(?:\s|$)|!lembrete(?:s)?(?:\s|$)|!cancelar-lembrete(?:\s|$)|!editar-lembrete(?:\s|$)|!calcular(?:\s|$))/.test(normalizedText),
   );
   if (state.interaction_mode === "navigation" && !explicitFeatureCommand) {
     if (state.current_menu) {
