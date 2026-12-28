@@ -452,7 +452,7 @@ AI_CHAT e o unico estado encaminhado para chatWithAI. Funcoes especializadas pod
 - Calculadora: parser aritmetico proprio, sem eval, com percentagens, descontos, raizes, parenteses e limites numericos.
 - Figurinhas: conversao de imagem para WebP 512x512 por sharp, limite de entrada 20 MB e saida 1 MB.
 - Downloads: so aparecem quando yt-dlp e FFmpeg podem executar. Aceita HTTPS em YouTube, Vimeo e TikTok; sem cookies, playlists, sessao privada ou paywall; limite de 10 minutos e 50 MiB. Estes binarios nao existem no ambiente local auditado, por isso a opcao esta oculta.
-- Tarefas e lembretes: exigem a migração Supabase. Tarefas podem ser criadas, listadas, concluídas, canceladas e editadas enquanto pendentes (`!editar-tarefa ID | nova descrição`). Lembretes podem ser criados, listados, cancelados e editados (`!editar-lembrete ID | amanhã às 10h de nova descrição`). As edições verificam o JID do utilizador e não alteram itens concluídos/cancelados; lembretes editados precisam de uma data futura interpretável.
+- Tarefas e lembretes: os fluxos interactivos persistem a etapa por utilizador. Tarefas têm título, prioridade, descrição e prazo opcional; incluem listas seleccionáveis, detalhe, pesquisa, edição confirmada, conclusão e eliminação lógica. Lembretes podem ser livres ou associados a tarefas, são filtráveis e suportam detalhe, edição e eliminação confirmadas. Concluir/eliminar uma tarefa cancela notificações futuras associadas; mudar o prazo recalcula apenas lembretes automáticos.
 - Owner Control: exige correspondencia exacta com OWNER_JID; mostra contagens agregadas e diagnostico sem dados individuais. Reinicio remoto nao e suportado.
 - Perfil: mostra nome/data e contagens pessoais quando o esquema esta activo. Preferencias e historico detalhado nao estao implementados.
 
@@ -463,9 +463,9 @@ OWNER_JID define o JID canonico exacto do proprietario; YTDLP_PATH e FFMPEG_PATH
 ## Migracao e deploy
 
 
-As migrações versionadas em `supabase/migrations/` até `20261227120000_expand_owner_control_panel.sql` foram aplicadas ao projecto Supabase de produção. Isso inclui os estados de navegação/chat/funcionalidade, tabelas de produtividade e controlo administrativo. A migração mais recente do painel acrescenta métricas agregadas e operações administrativas sem eliminar dados. Para alterações futuras, rever sempre o SQL e executar `npx.cmd supabase db push --linked --dry-run` antes de aplicar.
+As migrações versionadas em `supabase/migrations/` até `20261227120000_expand_owner_control_panel.sql` foram aplicadas ao projecto Supabase de produção. A reorganização de produtividade acrescenta uma migração aditiva local (`20261228140000_reorganize_productivity_flows.sql`) para campos de tarefa/lembrete, fluxo persistido, histórico de entrega e funções transaccionais do agendador. Esta última ainda precisa de dry-run, revisão e aplicação no projecto antes de activar a nova versão do bot.
 
-O scheduler de lembretes vive no processo Baileys e consulta a base a cada 30 segundos. Se o processo for suspenso/desligado, os avisos atrasam ate voltar; um worker sempre activo e necessario para entrega pontual. Baileys grava a sessao em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estrategia segura de credenciais. Nao foi encontrada configuracao de deploy concreta neste repositorio.
+O scheduler consulta o Supabase a cada 30 segundos e reclama os avisos de forma atómica, com histórico, tentativas controladas e recuperação de reclamações expiradas. A operação evita envios concorrentes; uma falha de processo exactamente entre o envio WhatsApp e a confirmação Supabase ainda pode causar repetição. Se o processo estiver desligado, os avisos atrasam até reiniciar. Baileys grava a sessão em auth_info_baileys, logo o deploy precisa de armazenamento persistente ou estratégia segura de credenciais. Não foi encontrada configuração de deploy concreta neste repositório.
 
 ## Validar localmente
 

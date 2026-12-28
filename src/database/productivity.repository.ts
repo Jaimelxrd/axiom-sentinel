@@ -3,12 +3,18 @@ import { recordSupabaseCheck, recordSupabaseWrite } from "../services/supabase-h
 import { recordFeatureResult, recordServiceHealth } from "../services/owner-alert.service.js";
 
 export type TaskStatus = "pending" | "completed" | "cancelled";
-export type ReminderStatus = "pending" | "sent" | "cancelled";
+export type TaskPriority = "low" | "medium" | "high" | "urgent";
+export type ReminderStatus = "pending" | "sending" | "sent" | "cancelled" | "failed";
+export type ReminderKind = "free" | "task";
+export type ReminderScheduleKind = "custom" | "task_due_3_days" | "task_due_1_day" | "task_due_day";
 
 export interface BotTask {
   id: string;
   user_jid: string;
   description: string;
+  title: string;
+  priority: TaskPriority;
+  due_at: string | null;
   status: TaskStatus;
   created_at: string;
   updated_at: string;
@@ -19,12 +25,22 @@ export interface BotReminder {
   id: string;
   user_jid: string;
   message: string;
+  title: string;
+  task_id: string | null;
+  reminder_kind: ReminderKind;
+  schedule_kind: ReminderScheduleKind;
   remind_at: string;
   timezone: string;
   status: ReminderStatus;
   created_at: string;
   sent_at: string | null;
+  attempt_count: number;
+  next_attempt_at: string | null;
+  last_error: string | null;
 }
+
+const TASK_COLUMNS = "id, user_jid, title, priority, description, due_at, status, created_at, updated_at, completed_at";
+const REMINDER_COLUMNS = "id, user_jid, title, message, task_id, reminder_kind, schedule_kind, remind_at, timezone, status, created_at, sent_at, attempt_count, next_attempt_at, last_error";
 
 function requireSupabase() {
   const supabase = getSupabaseClient();
@@ -49,16 +65,18 @@ export async function getProductivityStorageStatus(): Promise<ProductivityStorag
   }
 
   try {
-    const [profiles, tasks, reminders, events] = await Promise.all([
+    const [profiles, tasks, reminders, events, conversations, deliveries] = await Promise.all([
       supabase.from("bot_users").select("user_jid").limit(1),
-      supabase.from("bot_tasks").select("id").limit(1),
-      supabase.from("bot_reminders").select("id").limit(1),
+      supabase.from("bot_tasks").select("id, title, priority, due_at").limit(1),
+      supabase.from("bot_reminders").select("id, title, task_id, reminder_kind, schedule_kind, attempt_count").limit(1),
       supabase.from("bot_usage_events").select("id").limit(1),
+      supabase.from("bot_conversations").select("productivity_flow").limit(1),
+      supabase.from("bot_reminder_deliveries").select("id").limit(1),
     ]);
-    const error = profiles.error ?? tasks.error ?? reminders.error ?? events.error;
+    const error = profiles.error ?? tasks.error ?? reminders.error ?? events.error ?? conversations.error ?? deliveries.error;
     const status: ProductivityStorageStatus = !error
       ? "available"
-      : error.code === "PGRST205" || error.code === "42P01"
+      : error.code === "PGRST205" || error.code === "PGRST204" || error.code === "42P01" || error.code === "42703"
         ? "schema_missing"
         : "unavailable";
     recordSupabaseCheck(status, performance.now() - startedAt);
@@ -96,15 +114,17 @@ export async function isProductivityStorageAvailable(): Promise<boolean> {
 
 export async function createTask(
   userJid: string,
-  description: string,
+  task: { title: string; priority: TaskPriority; description: string; dueAt: Date | null },
 ): Promise<BotTask> {
-  const value = description.trim();
-  if (!value || value.length > 1_000) throw new Error("Invalid task description.");
+  const title = task.title.trim();
+  const description = task.description.trim();
+  if (!title || title.length > 120 || !description || description.length > 1_000) throw new Error("Invalid task details.");
+  if (task.dueAt && (!Number.isFinite(task.dueAt.getTime()) || task.dueAt.getTime() <= Date.now())) throw new Error("Task due date must be in the future.");
 
   const { data, error } = await requireSupabase()
     .from("bot_tasks")
-    .insert({ user_jid: userJid, description: value })
-    .select("id, user_jid, description, status, created_at, updated_at, completed_at")
+    .insert({ user_jid: userJid, title, priority: task.priority, description, due_at: task.dueAt?.toISOString() ?? null })
+    .select(TASK_COLUMNS)
     .single<BotTask>();
   if (error) throw error;
   return data;
@@ -116,7 +136,7 @@ export async function listTasks(
 ): Promise<BotTask[]> {
   let query = requireSupabase()
     .from("bot_tasks")
-    .select("id, user_jid, description, status, created_at, updated_at, completed_at")
+    .select(TASK_COLUMNS)
     .eq("user_jid", userJid)
     .order("created_at", { ascending: false })
     .limit(30);
@@ -132,19 +152,48 @@ export async function setTaskStatus(
   taskId: string,
   status: "completed" | "cancelled",
 ): Promise<BotTask | null> {
-  const now = new Date().toISOString();
-  const { data, error } = await requireSupabase()
-    .from("bot_tasks")
-    .update({
-      status,
-      updated_at: now,
-      completed_at: status === "completed" ? now : null,
-    })
-    .eq("id", taskId)
-    .eq("user_jid", userJid)
-    .eq("status", "pending")
-    .select("id, user_jid, description, status, created_at, updated_at, completed_at")
-    .maybeSingle<BotTask>();
+  const { data, error } = await requireSupabase().rpc("complete_bot_task", {
+    p_user_jid: userJid,
+    p_task_id: taskId,
+    p_status: status,
+  });
+  if (error) throw error;
+  if (!data) return null;
+  return getTask(userJid, taskId);
+}
+
+export async function getTask(userJid: string, taskId: string): Promise<BotTask | null> {
+  const { data, error } = await requireSupabase().from("bot_tasks").select(TASK_COLUMNS)
+    .eq("id", taskId).eq("user_jid", userJid).maybeSingle<BotTask>();
+  if (error) throw error;
+  return data;
+}
+
+export async function searchTasks(userJid: string, query: string): Promise<BotTask[]> {
+  const value = query.trim().replace(/[(),]/g, " ").slice(0, 100);
+  if (!value) return [];
+  const { data, error } = await requireSupabase().from("bot_tasks").select(TASK_COLUMNS)
+    .eq("user_jid", userJid).or(`title.ilike.%${value}%,description.ilike.%${value}%`)
+    .order("created_at", { ascending: false }).limit(30).returns<BotTask[]>();
+  if (error) throw error;
+  return data ?? [];
+}
+
+export async function updateTask(
+  userJid: string,
+  taskId: string,
+  patch: Partial<Pick<BotTask, "title" | "priority" | "description" | "due_at">>,
+): Promise<BotTask | null> {
+  const values: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.title !== undefined) values.title = patch.title.trim();
+  if (patch.priority !== undefined) values.priority = patch.priority;
+  if (patch.description !== undefined) values.description = patch.description.trim();
+  if (patch.due_at !== undefined) values.due_at = patch.due_at;
+  if (patch.title !== undefined && (!String(patch.title).trim() || String(patch.title).trim().length > 120)) throw new Error("Task title must contain 1 to 120 characters.");
+  if (patch.description !== undefined && (!String(patch.description).trim() || String(patch.description).trim().length > 1_000)) throw new Error("Task description must contain 1 to 1000 characters.");
+  const { data, error } = await requireSupabase().from("bot_tasks").update(values)
+    .eq("id", taskId).eq("user_jid", userJid).eq("status", "pending")
+    .select(TASK_COLUMNS).maybeSingle<BotTask>();
   if (error) throw error;
   return data;
 }
@@ -162,7 +211,7 @@ export async function updateTaskDescription(
     .eq("id", taskId)
     .eq("user_jid", userJid)
     .eq("status", "pending")
-    .select("id, user_jid, description, status, created_at, updated_at, completed_at")
+    .select(TASK_COLUMNS)
     .maybeSingle<BotTask>();
   if (error) throw error;
   return data;
@@ -170,15 +219,14 @@ export async function updateTaskDescription(
 
 export async function createReminder(
   userJid: string,
-  message: string,
-  remindAt: Date,
-  timezone: string,
+  reminder: { title: string; message: string; remindAt: Date; timezone: string; taskId?: string | null; scheduleKind?: ReminderScheduleKind },
 ): Promise<BotReminder> {
-  const value = message.trim();
-  if (!value || value.length > 1_000 || !Number.isFinite(remindAt.getTime())) {
+  const value = reminder.message.trim();
+  const title = reminder.title.trim();
+  if (!title || title.length > 120 || !value || value.length > 1_000 || !Number.isFinite(reminder.remindAt.getTime())) {
     throw new Error("Invalid reminder.");
   }
-  if (remindAt.getTime() <= Date.now()) {
+  if (reminder.remindAt.getTime() <= Date.now()) {
     throw new Error("Reminder time must be in the future.");
   }
 
@@ -186,11 +234,15 @@ export async function createReminder(
     .from("bot_reminders")
     .insert({
       user_jid: userJid,
+      title,
       message: value,
-      remind_at: remindAt.toISOString(),
-      timezone,
+      remind_at: reminder.remindAt.toISOString(),
+      timezone: reminder.timezone,
+      task_id: reminder.taskId ?? null,
+      reminder_kind: reminder.taskId ? "task" : "free",
+      schedule_kind: reminder.scheduleKind ?? "custom",
     })
-    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
+    .select(REMINDER_COLUMNS)
     .single<BotReminder>();
   if (error) throw error;
   return data;
@@ -199,14 +251,18 @@ export async function createReminder(
 export async function listReminders(
   userJid: string,
   status: ReminderStatus | "all" = "pending",
+  kind?: ReminderKind,
+  taskId?: string,
 ): Promise<BotReminder[]> {
   let query = requireSupabase()
     .from("bot_reminders")
-    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
+    .select(REMINDER_COLUMNS)
     .eq("user_jid", userJid)
     .order("remind_at", { ascending: true })
     .limit(30);
   if (status !== "all") query = query.eq("status", status);
+  if (kind) query = query.eq("reminder_kind", kind);
+  if (taskId) query = query.eq("task_id", taskId);
 
   const { data, error } = await query.returns<BotReminder[]>();
   if (error) throw error;
@@ -222,8 +278,8 @@ export async function cancelReminder(
     .update({ status: "cancelled" })
     .eq("id", reminderId)
     .eq("user_jid", userJid)
-    .eq("status", "pending")
-    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
+    .in("status", ["pending", "failed"])
+    .select(REMINDER_COLUMNS)
     .maybeSingle<BotReminder>();
   if (error) throw error;
   return data;
@@ -242,35 +298,54 @@ export async function updateReminder(
   }
   const { data, error } = await requireSupabase()
     .from("bot_reminders")
-    .update({ message: value, remind_at: remindAt.toISOString(), timezone })
+    .update({ title: value.slice(0, 120), message: value, remind_at: remindAt.toISOString(), timezone, next_attempt_at: null, last_error: null })
     .eq("id", reminderId)
     .eq("user_jid", userJid)
     .eq("status", "pending")
-    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
+    .select(REMINDER_COLUMNS)
     .maybeSingle<BotReminder>();
   if (error) throw error;
   return data;
 }
 
+export async function updateReminderDetails(
+  userJid: string,
+  reminderId: string,
+  patch: { title?: string; message?: string; remindAt?: Date; scheduleKind?: ReminderScheduleKind },
+): Promise<BotReminder | null> {
+  const values: Record<string, unknown> = {};
+  if (patch.title !== undefined) values.title = patch.title.trim();
+  if (patch.message !== undefined) values.message = patch.message.trim();
+  if (patch.remindAt !== undefined) values.remind_at = patch.remindAt.toISOString();
+  if (patch.scheduleKind !== undefined) values.schedule_kind = patch.scheduleKind;
+  if (patch.remindAt !== undefined) values.next_attempt_at = null;
+  if (patch.title !== undefined && (!patch.title.trim() || patch.title.trim().length > 120)) throw new Error("Reminder title must contain 1 to 120 characters.");
+  if (patch.message !== undefined && (!patch.message.trim() || patch.message.trim().length > 1_000)) throw new Error("Reminder description must contain 1 to 1000 characters.");
+  if (patch.remindAt && (!Number.isFinite(patch.remindAt.getTime()) || patch.remindAt.getTime() <= Date.now())) throw new Error("Reminder time must be in the future.");
+  const { data, error } = await requireSupabase().from("bot_reminders").update(values)
+    .eq("id", reminderId).eq("user_jid", userJid).eq("status", "pending")
+    .select(REMINDER_COLUMNS).maybeSingle<BotReminder>();
+  if (error) throw error;
+  return data;
+}
+
 export async function listDueReminders(now = new Date()): Promise<BotReminder[]> {
-  const { data, error } = await requireSupabase()
-    .from("bot_reminders")
-    .select("id, user_jid, message, remind_at, timezone, status, created_at, sent_at")
-    .eq("status", "pending")
-    .lte("remind_at", now.toISOString())
-    .order("remind_at", { ascending: true })
-    .limit(50)
-    .returns<BotReminder[]>();
+  const { data, error } = await requireSupabase().rpc("claim_due_bot_reminders", { p_limit: 50, p_now: now.toISOString() });
   if (error) throw error;
   return data ?? [];
 }
 
-export async function markReminderSent(reminderId: string): Promise<void> {
-  const { error } = await requireSupabase()
-    .from("bot_reminders")
-    .update({ status: "sent", sent_at: new Date().toISOString() })
-    .eq("id", reminderId)
-    .eq("status", "pending");
+export async function markReminderSent(reminderId: string, whatsappMessageId: string | null = null): Promise<void> {
+  const { error } = await requireSupabase().rpc("finish_bot_reminder_delivery", { p_reminder_id: reminderId, p_whatsapp_message_id: whatsappMessageId });
+  if (error) throw error;
+}
+
+export async function failReminderDelivery(reminderId: string, errorMessage: string): Promise<void> {
+  const { error } = await requireSupabase().rpc("fail_bot_reminder_delivery", {
+    p_reminder_id: reminderId,
+    p_error: errorMessage.slice(0, 500),
+    p_retry_after_seconds: 60,
+  });
   if (error) throw error;
 }
 

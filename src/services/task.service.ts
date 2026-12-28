@@ -46,8 +46,13 @@ export async function handleTaskRequest(
   request: TaskRequest,
 ): Promise<string> {
   if (request.action === "create") {
-    const task = await createTask(userJid, request.description);
-    return `Tarefa criada.\n◈ ${task.description}\nID: ${task.id}`;
+    const task = await createTask(userJid, {
+      title: request.description.slice(0, 120),
+      priority: "medium",
+      description: request.description,
+      dueAt: null,
+    });
+    return `Tarefa criada.\n◈ ${task.title}\nID: ${task.id}`;
   }
   if (request.action === "list") {
     const tasks = await listTasks(userJid, request.status);

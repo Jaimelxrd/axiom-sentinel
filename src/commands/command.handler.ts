@@ -241,7 +241,7 @@ export function renderHelp(
     "• Multimédia: !transcrever, !sticker ou !video e depois envia o conteúdo pedido.",
     "• Usa !menu para regressar, !cancelar para interromper e !sair para terminar a conversa com IA.",
     "• !status mostra serviços; !ping mede o processamento interno.",
-    "• Em Ferramentas, usa !editar-tarefa ID | nova descrição ou !editar-lembrete ID | amanhã às 10h de nova descrição.",
+    "• Em Ferramentas, abre Gestão de tarefas ou Lembretes e segue os passos no ecrã; confirma antes de gravar alterações.",
     "",
     capabilities?.productivityStorage
       ? "Tarefas e lembretes têm armazenamento disponível."

@@ -6,8 +6,6 @@ import {
 } from "@whiskeysockets/baileys";
 import type { PendingAction } from "../database/conversation.repository.js";
 import {
-  cancelReminder,
-  listReminders,
   recordUsage,
   recordUsageResult,
   recordMessageActivity,
@@ -21,11 +19,10 @@ import {
   getSupportedAudioMimeType,
   MAX_TRANSCRIPTION_AUDIO_BYTES,
 } from "../services/ai.service.js";
-import { createReminderFromText, parseReminderEditRequest, updateReminderFromText } from "../services/reminder.service.js";
 import { createSticker } from "../services/sticker.service.js";
 import { downloadPublicVideo } from "../services/video-download.service.js";
-import { handleTaskRequest, parseTaskRequest } from "../services/task.service.js";
 import { recordWhatsAppMessage } from "../services/system.service.js";
+import { continueProductivityFlow } from "../services/productivity-flow.service.js";
 
 class AudioSizeLimitError extends Error {}
 
@@ -145,68 +142,13 @@ async function handleStickerFeature(context: ActiveFeatureContext): Promise<void
 }
 
 async function handleTasksFeature(context: ActiveFeatureContext): Promise<void> {
-  const { text, userJid, sendReply } = context;
-  const request = text ? parseTaskRequest(text) : undefined;
-  if (!request) {
-    await sendReply("Entrada inválida para tarefas. Podes criar/listar/concluir/cancelar ou editar com !editar-tarefa <ID> | nova descrição. Usa !menu para sair.");
-    return;
-  }
-  try {
-    await sendReply(await handleTaskRequest(userJid, request));
-    await recordUsage(userJid, "task");
-  } catch (error) {
-    await recordUsageResult(userJid, "task", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await sendReply(error instanceof Error ? error.message : "As tarefas estão indisponíveis neste momento.");
-  }
+  await continueProductivityFlow(context.conversationKey, context.userJid, "tasks", context.text,
+    (reply) => context.sendReply(reply));
 }
 
 async function handleRemindersFeature(context: ActiveFeatureContext): Promise<void> {
-  const { text, userJid, sendReply } = context;
-  if (!text) {
-    await sendReply("Entrada inválida para lembretes. Envia o texto e o momento do lembrete. Usa !menu para sair.");
-    return;
-  }
-  if (/^!lembretes$/i.test(text.trim())) {
-    try {
-      const reminders = await listReminders(userJid);
-      await sendReply(reminders.length
-        ? reminders.map((item) => `${new Date(item.remind_at).toLocaleString("pt-MZ", { timeZone: item.timezone })} · ${item.message}\nID: ${item.id}`).join("\n\n")
-        : "Não tens lembretes pendentes.");
-    } catch (error) {
-      await sendReply(error instanceof Error ? error.message : "Lembretes indisponíveis.");
-    }
-    return;
-  }
-  const cancelId = text.trim().match(/^!cancelar-lembrete\s+([\da-f-]{36})$/i)?.[1];
-  if (cancelId) {
-    const cancelled = await cancelReminder(userJid, cancelId).catch(() => null);
-    await sendReply(cancelled ? "Lembrete cancelado." : "Não encontrei esse lembrete pendente no teu perfil.");
-    return;
-  }
-  const editRequest = parseReminderEditRequest(text);
-  if (editRequest) {
-    try {
-      const updated = await updateReminderFromText(userJid, text);
-      if (!updated) {
-        await sendReply("Não encontrei um lembrete pendente com esse ID no teu perfil.");
-        return;
-      }
-      await recordUsage(userJid, "create_reminder");
-      await sendReply(`Lembrete actualizado para ${new Date(updated.remind_at).toLocaleString("pt-MZ", { timeZone: updated.timezone })}.\n${updated.message}\nID: ${updated.id}`);
-    } catch (error) {
-      await recordUsageResult(userJid, "create_reminder", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-      await sendReply(error instanceof Error ? error.message : "Não consegui actualizar o lembrete.");
-    }
-    return;
-  }
-  const reminder = await createReminderFromText(userJid, text).catch(() => undefined);
-  if (!reminder) {
-    await recordUsageResult(userJid, "create_reminder", "failed", { errorCode: "invalid_request" });
-    await sendReply("Entrada inválida para lembretes. Exemplo: lembra-me amanhã às 9h de estudar Java; para editar: !editar-lembrete <ID> | amanhã às 10h de estudar. Usa !menu para sair.");
-    return;
-  }
-  await recordUsage(userJid, "create_reminder");
-  await sendReply(`Lembrete criado para ${new Date(reminder.remind_at).toLocaleString("pt-MZ", { timeZone: reminder.timezone })}.\n${reminder.message}\nID: ${reminder.id}`);
+  await continueProductivityFlow(context.conversationKey, context.userJid, "reminders", context.text,
+    (reply) => context.sendReply(reply));
 }
 
 async function handleTextAIResult(

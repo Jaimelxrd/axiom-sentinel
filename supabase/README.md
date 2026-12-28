@@ -2,6 +2,8 @@
 
 As migrações desta pasta mantêm o esquema do AXIOM SENTINEL. A migration `20261227120000_expand_owner_control_panel.sql` acrescenta atividade agregada diária, contagem de utilizações concluídas/falhadas, estado de bloqueio de utilizadores, interruptores de funcionalidades, eventos administrativos e configuração de alertas. Não guarda conteúdo das mensagens.
 
+A migration `20261228140000_reorganize_productivity_flows.sql` é aditiva e ainda precisa de revisão/dry-run antes de produção. Preenche títulos antigos a partir das descrições/mensagens existentes, acrescenta prioridades, prazos, associação e estado de entrega, e cria funções RPC para conclusão de tarefas e reclamação/entrega de lembretes. Não elimina os registos actuais.
+
 Antes de aplicar uma migration ligada ao projeto:
 
 ```powershell
@@ -30,9 +32,8 @@ O painel `!admin` exige que `OWNER_JID` contenha o JID WhatsApp canónico do pro
 
 As métricas de mensagens começam quando esta migration e a versão instrumentada estiverem ativas. Latências e contagens de chamadas de serviços são métricas observadas desde o arranque atual do processo; não representam histórico anterior.
 
-## Editar tarefas e lembretes
+As notificações são reclamadas com `FOR UPDATE SKIP LOCKED`, leases e histórico de tentativas. Isto impede duas instâncias de reclamarem o mesmo aviso ao mesmo tempo. Como o WhatsApp e o Supabase não partilham uma transacção, um reinício depois do WhatsApp aceitar o envio mas antes de gravar a confirmação pode resultar numa nova tentativa.
 
-- `!editar-tarefa <ID> | nova descrição` altera uma tarefa pendente do próprio utilizador.
-- `!editar-lembrete <ID> | amanhã às 10h de nova descrição` altera a mensagem e o próximo horário de um lembrete pendente do próprio utilizador.
+## Fluxos de produtividade
 
-As operações incluem sempre o JID remetente e o estado `pending` no filtro da actualização. Não é necessária uma nova migration para estas edições.
+Selecciona **Ferramentas → Gestão de tarefas** ou **Ferramentas → Lembretes**. Os fluxos numerados e as etapas em curso são persistidos por JID. Criações, edições, conclusão e eliminação pedem confirmação. A eliminação de tarefas/lembretes é lógica para preservar histórico; os lembretes de tarefas mantêm uma chave composta com o JID do dono da tarefa.

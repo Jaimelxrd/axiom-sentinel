@@ -6,6 +6,7 @@ interface ConversationRow {
   interaction_mode: InteractionMode;
   current_menu: MenuSection | null;
   pending_action: PendingAction;
+  productivity_flow: ProductivityFlow | null;
   updated_at: string;
 }
 
@@ -30,6 +31,16 @@ export interface ConversationState {
   current_menu: MenuSection | null;
   pending_action: PendingAction;
   gemini_interaction_id: string | null;
+  productivity_flow: ProductivityFlow | null;
+}
+
+export interface ProductivityFlow {
+  kind: "tasks" | "reminders";
+  step: string;
+  draft: Record<string, unknown>;
+  ids?: string[];
+  selectedId?: string;
+  returnStep?: string;
 }
 
 const memoryConversations = new Map<string, ConversationState>();
@@ -41,6 +52,7 @@ function getMemoryConversation(chatId: string): ConversationState {
       current_menu: null,
       pending_action: null,
       gemini_interaction_id: null,
+      productivity_flow: null,
     }
   );
 }
@@ -60,6 +72,7 @@ async function saveConversationRow(
       interaction_mode: state.interaction_mode,
       current_menu: state.current_menu,
       pending_action: state.pending_action,
+      productivity_flow: state.productivity_flow,
       updated_at: new Date().toISOString(),
     } satisfies ConversationRow,
     { onConflict: "chat_id" },
@@ -77,7 +90,7 @@ export async function getConversationState(
   try {
     const { data, error } = await supabase
       .from("bot_conversations")
-      .select("gemini_interaction_id, interaction_mode, current_menu, pending_action")
+      .select("gemini_interaction_id, interaction_mode, current_menu, pending_action, productivity_flow")
       .eq("chat_id", chatId)
       .maybeSingle<Pick<ConversationRow, keyof ConversationState>>();
 
@@ -89,6 +102,7 @@ export async function getConversationState(
       current_menu: data.current_menu,
       pending_action: data.pending_action,
       gemini_interaction_id: data.gemini_interaction_id,
+      productivity_flow: data.productivity_flow ?? null,
     };
     memoryConversations.set(chatId, state);
     return state;
@@ -106,6 +120,7 @@ export async function saveConversationState(
   update: Pick<ConversationState, "interaction_mode" | "pending_action"> & {
     current_menu?: MenuSection | null;
     clearGeminiHistory?: boolean;
+    productivity_flow?: ProductivityFlow | null;
   },
 ): Promise<void> {
   const previous = await getConversationState(chatId);
@@ -116,6 +131,9 @@ export async function saveConversationState(
     gemini_interaction_id: update.clearGeminiHistory
       ? null
       : previous.gemini_interaction_id,
+    productivity_flow: "productivity_flow" in update
+      ? update.productivity_flow ?? null
+      : previous.productivity_flow,
   };
 
   try {

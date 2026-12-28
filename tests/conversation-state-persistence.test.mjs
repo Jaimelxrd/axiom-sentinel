@@ -32,6 +32,7 @@ test("current submenu and feature state survive a repository reload without cros
       interaction_mode: "navigation",
       current_menu: "tools",
       pending_action: null,
+      productivity_flow: { kind: "tasks", step: "create_title", draft: { title: "Roteiro" } },
     });
     await firstRepository.saveConversationState("user-b@s.whatsapp.net", {
       interaction_mode: "feature",
@@ -45,12 +46,14 @@ test("current submenu and feature state survive a repository reload without cros
       current_menu: "tools",
       pending_action: null,
       gemini_interaction_id: null,
+      productivity_flow: { kind: "tasks", step: "create_title", draft: { title: "Roteiro" } },
     });
     assert.deepEqual(await reloadedRepository.getConversationState("user-b@s.whatsapp.net"), {
       interaction_mode: "feature",
       current_menu: null,
       pending_action: "calculator",
       gemini_interaction_id: null,
+      productivity_flow: null,
     });
   } finally {
     globalThis.fetch = originalFetch;

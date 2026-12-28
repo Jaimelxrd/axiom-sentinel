@@ -5,6 +5,7 @@ import {
   createReminder,
   listDueReminders,
   markReminderSent,
+  failReminderDelivery,
   recordMessageActivity,
   updateReminder,
   type BotReminder,
@@ -163,7 +164,12 @@ export async function createReminderFromText(
 ): Promise<BotReminder | undefined> {
   const parsed = parseReminderRequest(text);
   if (!parsed) return undefined;
-  return createReminder(userJid, parsed.message, parsed.remindAt, parsed.timezone);
+  return createReminder(userJid, {
+    title: parsed.message.slice(0, 120),
+    message: parsed.message,
+    remindAt: parsed.remindAt,
+    timezone: parsed.timezone,
+  });
 }
 
 export function parseReminderEditRequest(
@@ -202,18 +208,20 @@ export async function dispatchDueReminders(socket: WASocket): Promise<number> {
     let sent = 0;
     for (const reminder of due) {
       try {
-        await socket.sendMessage(reminder.user_jid, {
+        const sentMessage = await socket.sendMessage(reminder.user_jid, {
           text: renderBotReply(`◈ Lembrete\n\n${reminder.message}`),
         });
         recordWhatsAppMessage("sent");
         void recordMessageActivity(reminder.user_jid, "sent");
-        await markReminderSent(reminder.id);
+        await markReminderSent(reminder.id, sentMessage?.key?.id ?? null);
         sent += 1;
       } catch (error) {
         console.error(
           "Could not deliver reminder.",
           error instanceof Error ? error.message : "Unknown error.",
         );
+        await failReminderDelivery(reminder.id, error instanceof Error ? error.message : "Unknown delivery error.")
+          .catch((failure) => console.error("Could not record reminder delivery failure.", failure instanceof Error ? failure.message : "Unknown error."));
       }
     }
     return sent;

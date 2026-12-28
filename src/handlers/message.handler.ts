@@ -474,6 +474,7 @@ async function handleReadyUser(
       interaction_mode: "navigation",
       current_menu: null,
       pending_action: null,
+      productivity_flow: null,
       clearGeminiHistory: true,
     });
     await sendReply(socket, chatId, isGroup, message, "✦ Sessão encerrada. Escolhe uma funcionalidade no menu quando quiseres continuar.");
@@ -486,6 +487,7 @@ async function handleReadyUser(
       interaction_mode: "navigation",
       current_menu: null,
       pending_action: null,
+      productivity_flow: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
     await sendMainMenu(socket, chatId, isGroup, message, greetingName, userJid);
@@ -497,6 +499,7 @@ async function handleReadyUser(
       interaction_mode: "navigation",
       current_menu: requestedSection,
       pending_action: null,
+      productivity_flow: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
     await sendSubmenu(socket, chatId, isGroup, message, userJid, requestedSection);
@@ -528,6 +531,7 @@ async function handleReadyUser(
       await saveConversationState(conversationKey, {
         interaction_mode: state.interaction_mode === "feature" ? "navigation" : state.interaction_mode,
         pending_action: null,
+        productivity_flow: null,
       });
       state = state.interaction_mode === "feature"
         ? { ...state, interaction_mode: "navigation", pending_action: null }
@@ -565,6 +569,7 @@ async function handleReadyUser(
       interaction_mode: "navigation",
       current_menu: section,
       pending_action: null,
+      productivity_flow: null,
       clearGeminiHistory: state.interaction_mode === "chat",
     });
     await sendSubmenu(
@@ -650,6 +655,8 @@ async function handleReadyUser(
   };
   const directTaskEdit = text && /^!editar-tarefa\b/i.test(text.trim()) ? parseTaskRequest(text) : undefined;
   const directReminderEdit = text && /^!editar-lembrete\b/i.test(text.trim()) ? parseReminderEditRequest(text) : undefined;
+  const directTaskCommand = Boolean(text && /^!(?:tarefa|tarefas|task|tasks|editar-tarefa|edit-task|concluir|complete|apagar-tarefa|cancelar-tarefa|cancel-task)(?:\s|$)/i.test(text.trim()));
+  const directReminderCommand = Boolean(text && /^!(?:lembrete|lembretes|editar-lembrete|edit-reminder|cancelar-lembrete)(?:\s|$)/i.test(text.trim()));
   const directVideoPayload = text?.trim().match(/^!video\s+(.+)$/i)?.[1];
   const directAction = directVideoPayload
     ? "download_video"
@@ -657,6 +664,10 @@ async function handleReadyUser(
       ? "tasks"
       : directReminderEdit
         ? "reminders"
+        : directTaskCommand
+          ? "tasks"
+          : directReminderCommand
+            ? "reminders"
     : normalizedText ? directFeatureCommands[normalizedText] : undefined;
   const featureActions: Partial<Record<MenuAction, Exclude<PendingAction, null>>> = {
     summarize_text: "summarize_text",
@@ -683,11 +694,13 @@ async function handleReadyUser(
       interaction_mode: "feature",
       current_menu: null,
       pending_action: selectedFeature,
+      productivity_flow: null,
     });
     const selectedMediaIsAlreadyPresent =
       (selectedFeature === "download_video" && Boolean(directVideoPayload)) ||
       (selectedFeature === "create_sticker" && Boolean(content?.imageMessage)) ||
-      (selectedFeature === "transcribe_audio" && Boolean(content?.audioMessage));
+      (selectedFeature === "transcribe_audio" && Boolean(content?.audioMessage)) ||
+      selectedFeature === "tasks" || selectedFeature === "reminders";
     if (selectedMediaIsAlreadyPresent) {
       await handleActiveFeature(selectedFeature, {
         socket,
