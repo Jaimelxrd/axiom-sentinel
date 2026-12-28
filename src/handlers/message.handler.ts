@@ -48,6 +48,7 @@ import { createReminderFromText, parseReminderEditRequest } from "../services/re
 import { getSystemStatus, getPingResult } from "../services/system.service.js";
 import { renderPersonalProfile } from "../services/profile.service.js";
 import { isOwnerCommand, runOwnerCommand } from "../services/owner.service.js";
+import { logInternalError, safeErrorMessage } from "../services/error-handler.service.js";
 import { getOwnerPanelStorageStatus, isUserBlocked, recordMessageActivity } from "../database/productivity.repository.js";
 import { recordWhatsAppMessage } from "../services/system.service.js";
 import { handleActiveFeature } from "./feature.handler.js";
@@ -221,10 +222,11 @@ async function sendReply(
   text: string,
 ): Promise<void> {
   const senderJid = getUserJid(message, chatId, isGroup);
-  if (senderJid && isConfiguredOwner(senderJid) && !/\bsenhor\b/i.test(text.slice(0, 100))) {
+  const ownerAuthenticated = Boolean(senderJid && isConfiguredOwner(senderJid));
+  if (ownerAuthenticated && !/\bsenhor\b/i.test(text.slice(0, 100))) {
     text = `Senhor, ${text}`;
   }
-  const formattedText = renderBotReply(text);
+  const formattedText = renderBotReply(text, ownerAuthenticated);
   if (isGroup) {
     await socket.sendMessage(chatId, { text: formattedText }, { quoted: message });
   } else {
@@ -279,10 +281,7 @@ async function sendMainMenu(
     recordWhatsAppMessage("sent");
     void recordMessageActivity(userJid, "sent");
   } catch (error) {
-    console.warn(
-      "Could not send the menu buttons; the text menu was already sent.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("menu-buttons-send", error);
   }
 }
 
@@ -335,10 +334,7 @@ async function startOnboardingInPrivate(
       "Olá! Enviei-te uma mensagem privada para configurar o teu perfil.",
     );
   } catch (error) {
-    console.warn(
-      "Could not start private onboarding for a group participant.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("private-onboarding-send", error);
     await sendReply(
       socket,
       chatId,
@@ -414,10 +410,7 @@ async function handlePendingOnboarding(
   try {
     decision = await routeUserText(text, "awaiting_name", userJid);
   } catch (error) {
-    console.error(
-      "Name validation request failed.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("name-validation", error);
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
     await socket.sendMessage(chatId, {
       text: renderBotReply(
@@ -746,7 +739,7 @@ async function handleReadyUser(
         await sendReply(socket, chatId, isGroup, message, await summarizeConversationWithAI(conversationKey));
         await recordUsage(userJid, "summarize_conversation");
       } catch (error) {
-        await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Não consegui resumir a conversa guardada.");
+        await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: "conversation-summary", fallback: "Não consegui resumir a conversa guardada." }));
       } finally {
         await saveConversationState(conversationKey, { interaction_mode: "navigation", current_menu: null, pending_action: null });
       }
@@ -817,8 +810,8 @@ async function handleReadyUser(
       await sendReply(socket, chatId, isGroup, message, reply);
     } catch (error) {
       await recordUsageResult(userJid, "chat", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-      console.error("Gemini conversation request failed.", error instanceof Error ? error.message : "Unknown error.");
-      await sendReply(socket, chatId, isGroup, message, "A IA está indisponível neste momento. Tenta novamente mais tarde.");
+      const publicMessage = safeErrorMessage(error, { context: "gemini-conversation", fallback: "A IA está indisponível neste momento. Tenta novamente mais tarde." });
+      await sendReply(socket, chatId, isGroup, message, publicMessage);
     } finally {
       await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
     }
@@ -832,7 +825,7 @@ async function handleReadyUser(
       await recordUsage(userJid, "summarize_conversation");
       await sendReply(socket, chatId, isGroup, message, summary);
     } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `Não consegui resumir a conversa: ${error.message}` : "Não consegui resumir a conversa agora.");
+      await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: "conversation-summary", fallback: "Não consegui resumir a conversa agora." }));
     }
     return;
   }
@@ -843,7 +836,7 @@ async function handleReadyUser(
       await recordUsage(userJid, "task");
       await sendReply(socket, chatId, isGroup, message, taskReply);
     } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "As tarefas estão indisponíveis. Verifica a configuração Supabase.");
+      await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: "task-operation", fallback: "As tarefas estão temporariamente indisponíveis. Tenta novamente mais tarde." }));
     }
     return;
   }
@@ -854,7 +847,7 @@ async function handleReadyUser(
         ? reminders.map((item) => `${new Date(item.remind_at).toLocaleString("pt-MZ", { timeZone: item.timezone })} · ${item.message}\nID: ${item.id}`).join("\n\n")
         : "Não tens lembretes pendentes.");
     } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? error.message : "Lembretes indisponíveis.");
+      await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: "reminder-operation", fallback: "Os lembretes estão temporariamente indisponíveis. Tenta novamente mais tarde." }));
     }
     return;
   }
@@ -890,7 +883,7 @@ async function handleReadyUser(
       await sendReply(socket, chatId, isGroup, message, result);
     } catch (error) {
       await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `A pesquisa falhou: ${error.message}` : "A pesquisa na internet está indisponível.");
+      await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: "web-search", fallback: "A pesquisa na internet está temporariamente indisponível." }));
     }
     return;
   }
@@ -901,7 +894,7 @@ async function handleReadyUser(
       await recordUsage(userJid, aiTask.task);
       await sendReply(socket, chatId, isGroup, message, result);
     } catch (error) {
-      await sendReply(socket, chatId, isGroup, message, error instanceof Error ? `A tarefa de IA falhou: ${error.message}` : "A tarefa de IA está indisponível.");
+      await sendReply(socket, chatId, isGroup, message, safeErrorMessage(error, { context: `ai-${aiTask.task}`, fallback: "Não foi possível processar o teu pedido neste momento." }));
     }
     return;
   }
@@ -1063,10 +1056,7 @@ async function handleMessageSafely(
   try {
     await handleMessage(socket, message);
   } catch (error) {
-    console.error(
-      "Failed to handle incoming WhatsApp message.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("incoming-message", error);
     const chatId = message.key.remoteJid;
     if (chatId && !message.key.fromMe) {
       try {
@@ -1076,10 +1066,7 @@ async function handleMessageSafely(
           ),
         });
       } catch (sendError) {
-        console.error(
-          "Could not send the message-processing error reply.",
-          sendError instanceof Error ? sendError.message : "Unknown error.",
-        );
+        logInternalError("message-error-reply", sendError);
       }
     }
   }

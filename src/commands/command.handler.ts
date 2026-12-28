@@ -1,5 +1,6 @@
 import type { InteractiveMessageOptions } from "@whiskeysockets/baileys";
 import type { FeatureCapabilities } from "../services/capabilities.service.js";
+import { sanitizeUserFacingText } from "../services/error-handler.service.js";
 
 export type MenuSection = "ai" | "media" | "tools" | "account";
 export type MenuAction =
@@ -117,8 +118,9 @@ export function parseMenuActionSelection(
   return bySection[currentMenu]?.[value];
 }
 
-export function renderBotReply(text: string): string {
-  const framedLines = text.split(/\r?\n/).map((line) => `│ ${line}`);
+export function renderBotReply(text: string, ownerAuthenticated = false): string {
+  const safeText = sanitizeUserFacingText(text, ownerAuthenticated);
+  const framedLines = safeText.split(/\r?\n/).map((line) => `│ ${line}`);
   return [
     "◈ AXIOM SENTINEL",
     "┌──────────────────────────",

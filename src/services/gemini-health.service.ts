@@ -1,4 +1,5 @@
 import { recordGeminiLimitAlert, recordServiceHealth } from "./owner-alert.service.js";
+import { redactSensitiveText } from "./error-handler.service.js";
 
 export type GeminiAvailability = "not_configured" | "not_tested" | "available" | "unavailable";
 
@@ -39,10 +40,7 @@ export function recordGeminiResult(
     ? ((lastResult.averageLatencyMs ?? 0) * lastResult.latencySamples + (measuredLatency ?? 0)) / measuredCount
     : undefined;
   const rawError = error instanceof Error ? error.message : error === undefined ? undefined : String(error);
-  const safeError = rawError
-    ?.replace(/AIza[\w-]{20,}/g, "[redacted-api-key]")
-    .replace(/((?:api[_-]?key|token|authorization|password)\s*[:=]\s*)[^\s,;]+/gi, "$1[redacted]")
-    .slice(0, 240);
+  const safeError = rawError ? redactSensitiveText(rawError).slice(0, 240) : undefined;
   lastResult = {
     ...lastResult,
     status: available ? "available" : "unavailable",

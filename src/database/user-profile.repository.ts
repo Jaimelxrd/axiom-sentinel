@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "./supabase.client.js";
+import { logInternalError } from "../services/error-handler.service.js";
 
 export type OnboardingState = "awaiting_name" | "ready";
 
@@ -40,7 +41,7 @@ export async function getUserProfile(
       .maybeSingle<UserProfile>();
 
     if (error) {
-      console.warn("Could not load a bot user profile from Supabase.", error);
+      logInternalError("profile-load", error);
       return memoryProfiles.get(userJid) ?? null;
     }
 
@@ -49,10 +50,7 @@ export async function getUserProfile(
     }
     return data ?? memoryProfiles.get(userJid) ?? null;
   } catch (error) {
-    console.warn(
-      "Could not connect to Supabase to load a bot user profile.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("profile-load", error);
     return memoryProfiles.get(userJid) ?? null;
   }
 }
@@ -69,13 +67,10 @@ async function saveProfile(profile: UserProfile): Promise<void> {
       .from("bot_users")
       .upsert(profile, { onConflict: "user_jid" });
     if (error) {
-      console.warn("Could not save a bot user profile in Supabase.", error);
+      logInternalError("profile-save", error);
     }
   } catch (error) {
-    console.warn(
-      "Could not connect to Supabase to save a bot user profile.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("profile-save", error);
   }
 }
 

@@ -22,6 +22,7 @@ import {
   type ProductivityFlow,
 } from "../database/conversation.repository.js";
 import { parseReminderRequest } from "./reminder.service.js";
+import { logInternalError } from "./error-handler.service.js";
 
 type Reply = (text: string) => Promise<void>;
 const TZ = () => process.env.DEFAULT_TIMEZONE?.trim() || "Africa/Maputo";
@@ -454,7 +455,7 @@ export async function continueProductivityFlow(key: string, userJid: string, kin
     if (kind === "tasks") await handleTaskFlow(key, userJid, flow, input, reply);
     else await handleReminderFlow(key, userJid, flow, input, reply);
   } catch (error) {
-    console.error("Productivity flow failed.", error instanceof Error ? error.message : JSON.stringify(error));
+    logInternalError("productivity-flow", error);
     await reply("Não consegui concluir esta etapa por uma falha de armazenamento. Os teus dados anteriores foram preservados; tenta novamente.");
   }
 }

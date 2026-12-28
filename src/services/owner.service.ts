@@ -17,6 +17,7 @@ import {
 import { getFeatureCapabilities, isConfiguredOwner } from "./capabilities.service.js";
 import { getOwnerServiceSnapshot } from "./system.service.js";
 import { setRuntimeAlertsEnabled } from "./owner-alert.service.js";
+import { logInternalError, redactSensitiveText } from "./error-handler.service.js";
 
 const FEATURE_LABELS: Record<string, string> = {
   chat: "Conversação IA",
@@ -92,7 +93,7 @@ async function renderStatus(): Promise<string> {
     `Latência última/média: ${gemini.lastLatencyMs === undefined ? "não medida" : `${gemini.lastLatencyMs.toFixed(1)} / ${gemini.averageLatencyMs?.toFixed(1) ?? "—"} ms`}`,
     `Chamadas: ${gemini.calls} · sucesso: ${gemini.successes} · falhas: ${gemini.failures}`,
     `Último sucesso: ${dateLabel(gemini.lastSuccessAt)}`,
-    ...(gemini.lastError ? [`Último erro: ${gemini.lastError}`] : []),
+    ...(gemini.lastError ? [`Último erro: ${redactSensitiveText(gemini.lastError)}`] : []),
     "",
     `Supabase: ${serviceStatus(database.status)}`,
     `Esquema do painel: ${serviceStatus(database.ownerPanelStatus)}`,
@@ -324,6 +325,6 @@ export async function notifyOwnerServiceTransition(
     if (!enabled) return;
     await socket.sendMessage(ownerJid, { text: `◈ AXIOM ALERT · ${service}\nEstado: ${available ? "normalizado" : "indisponível"}.` });
   } catch (error) {
-    console.warn("Não foi possível enviar alerta administrativo.", error instanceof Error ? error.message : "Unknown error.");
+    logInternalError("owner-alert-send", error);
   }
 }

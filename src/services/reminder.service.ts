@@ -11,6 +11,7 @@ import {
   type BotReminder,
 } from "../database/productivity.repository.js";
 import { recordWhatsAppMessage } from "./system.service.js";
+import { logInternalError, redactSensitiveText } from "./error-handler.service.js";
 
 export interface ParsedReminder {
   message: string;
@@ -216,12 +217,10 @@ export async function dispatchDueReminders(socket: WASocket): Promise<number> {
         await markReminderSent(reminder.id, sentMessage?.key?.id ?? null);
         sent += 1;
       } catch (error) {
-        console.error(
-          "Could not deliver reminder.",
-          error instanceof Error ? error.message : "Unknown error.",
-        );
-        await failReminderDelivery(reminder.id, error instanceof Error ? error.message : "Unknown delivery error.")
-          .catch((failure) => console.error("Could not record reminder delivery failure.", failure instanceof Error ? failure.message : "Unknown error."));
+        logInternalError("reminder-delivery", error);
+        const detail = redactSensitiveText(error instanceof Error ? error.message : String(error ?? "Unknown delivery error."));
+        await failReminderDelivery(reminder.id, detail)
+          .catch((failure) => logInternalError("reminder-delivery-failure-record", failure));
       }
     }
     return sent;
@@ -246,25 +245,16 @@ export function startReminderScheduler(socket: WASocket): void {
       schedulerTimer = setInterval(() => {
         if (!activeSocket) return;
         void dispatchDueReminders(activeSocket).catch((error) => {
-          console.error(
-            "Reminder dispatch failed.",
-            error instanceof Error ? error.message : "Unknown error.",
-          );
+          logInternalError("reminder-dispatch", error);
         });
       }, 30_000);
       schedulerTimer.unref();
       void dispatchDueReminders(socket).catch((error) => {
-        console.error(
-          "Initial reminder dispatch failed.",
-          error instanceof Error ? error.message : "Unknown error.",
-        );
+        logInternalError("reminder-initial-dispatch", error);
       });
     })
     .catch((error) => {
       schedulerStarting = false;
-      console.error(
-        "Could not check reminder storage; WhatsApp will stay connected.",
-        error instanceof Error ? error.message : "Unknown error.",
-      );
+      logInternalError("reminder-scheduler-health", error);
     });
 }

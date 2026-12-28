@@ -23,6 +23,7 @@ import { createSticker } from "../services/sticker.service.js";
 import { downloadPublicVideo } from "../services/video-download.service.js";
 import { recordWhatsAppMessage } from "../services/system.service.js";
 import { continueProductivityFlow } from "../services/productivity-flow.service.js";
+import { safeErrorMessage } from "../services/error-handler.service.js";
 
 class AudioSizeLimitError extends Error {}
 
@@ -67,7 +68,7 @@ async function handleVideoFeature(context: ActiveFeatureContext): Promise<void> 
     await recordUsage(context.userJid, "download_video");
   } catch (error) {
     await recordUsageResult(context.userJid, "download_video", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await sendReply(error instanceof Error ? `Não consegui descarregar esse vídeo: ${error.message}` : "Não consegui descarregar esse vídeo.");
+    await sendReply(safeErrorMessage(error, { context: "video-download", fallback: "Não foi possível descarregar este vídeo neste momento. Tenta novamente mais tarde." }));
   } finally {
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
   }
@@ -137,7 +138,7 @@ async function handleStickerFeature(context: ActiveFeatureContext): Promise<void
     await recordUsage(userJid, "create_sticker");
   } catch (error) {
     await recordUsageResult(userJid, "create_sticker", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await sendReply(error instanceof Error ? error.message : "Não consegui criar uma figurinha com esta imagem.");
+    await sendReply(safeErrorMessage(error, { context: "sticker-creation", fallback: "Não consegui processar esta imagem. Envia outra imagem num formato suportado." }));
   }
 }
 
@@ -169,7 +170,7 @@ async function handleTextAIResult(
     await recordUsage(context.userJid, task);
   } catch (error) {
     await recordUsageResult(context.userJid, task, "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await context.sendReply(error instanceof Error ? error.message : "A funcionalidade de IA está indisponível neste momento.");
+    await context.sendReply(safeErrorMessage(error, { context: `ai-${task}`, fallback: "Não foi possível processar o teu pedido neste momento. Tenta novamente dentro de instantes." }));
   }
 }
 
@@ -185,7 +186,7 @@ async function handleSearchFeature(context: ActiveFeatureContext): Promise<void>
     await recordUsage(userJid, "web_search");
   } catch (error) {
     await recordUsageResult(userJid, "web_search", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await sendReply(error instanceof Error ? `A pesquisa falhou: ${error.message}` : "A pesquisa na internet está indisponível.");
+    await sendReply(safeErrorMessage(error, { context: "web-search", fallback: "Esta funcionalidade está temporariamente indisponível. Tenta novamente mais tarde." }));
   } finally {
     await socket.sendPresenceUpdate("paused", chatId).catch(() => undefined);
   }
@@ -197,7 +198,7 @@ async function handleConversationSummaryFeature(context: ActiveFeatureContext): 
     await recordUsage(context.userJid, "summarize_conversation");
   } catch (error) {
     await recordUsageResult(context.userJid, "summarize_conversation", "failed", { errorCode: error instanceof Error ? error.name : "unknown" });
-    await context.sendReply(error instanceof Error ? error.message : "Não consegui resumir a conversa guardada.");
+    await context.sendReply(safeErrorMessage(error, { context: "conversation-summary", fallback: "Não consegui resumir a conversa guardada neste momento." }));
   }
 }
 

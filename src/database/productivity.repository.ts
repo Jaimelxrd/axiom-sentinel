@@ -1,6 +1,7 @@
 import { getSupabaseClient } from "./supabase.client.js";
 import { recordSupabaseCheck, recordSupabaseWrite } from "../services/supabase-health.service.js";
 import { recordFeatureResult, recordServiceHealth } from "../services/owner-alert.service.js";
+import { logInternalError, redactSensitiveText } from "../services/error-handler.service.js";
 
 export type TaskStatus = "pending" | "completed" | "cancelled";
 export type TaskPriority = "low" | "medium" | "high" | "urgent";
@@ -380,10 +381,7 @@ export async function recordUsageResult(
   } catch (error) {
     recordSupabaseWrite(false);
     void recordServiceHealth("Supabase usage writes", false, "A gravação do evento de utilização falhou.");
-    console.warn(
-      "Não foi possível registar utilização.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("productivity-usage-write", error);
   }
 }
 
@@ -406,10 +404,7 @@ export async function recordMessageActivity(
     recordSupabaseWrite(false);
     void recordServiceHealth("Supabase activity writes", false, "A gravação agregada de atividade falhou.");
     await writeAdminEvent("persistence_failed", "Falha ao registar atividade agregada de mensagens.", "error", userJid);
-    console.warn(
-      "Não foi possível registar atividade do bot.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("message-activity-write", error);
   }
 }
 
@@ -571,8 +566,8 @@ export async function setFeatureEnabled(feature: string, enabled: boolean, owner
 export async function writeAdminEvent(eventType: string, detail: string, severity: "info" | "warning" | "error" = "info", subjectJid?: string): Promise<void> {
   const supabase = getSupabaseClient();
   if (!supabase) return;
-  const { error } = await supabase.from("bot_admin_events").insert({ event_type: eventType, detail: detail.slice(0, 500), severity, subject_jid: subjectJid });
-  if (error) console.warn("Não foi possível guardar evento administrativo.", error.message);
+  const { error } = await supabase.from("bot_admin_events").insert({ event_type: eventType, detail: redactSensitiveText(detail).slice(0, 500), severity, subject_jid: subjectJid });
+  if (error) console.warn("Não foi possível guardar evento administrativo.", redactSensitiveText(error.message));
 }
 
 export async function getRecentAdminEvents(severity?: "warning" | "error"): Promise<Array<{ event_type: string; severity: string; detail: string; created_at: string }>> {

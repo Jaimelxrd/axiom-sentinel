@@ -1,4 +1,5 @@
 import { getSupabaseClient } from "./supabase.client.js";
+import { logInternalError } from "../services/error-handler.service.js";
 
 interface ConversationRow {
   chat_id: string;
@@ -107,10 +108,7 @@ export async function getConversationState(
     memoryConversations.set(chatId, state);
     return state;
   } catch (error) {
-    console.warn(
-      "Could not load conversation state from Supabase.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("conversation-state-load", error);
     return getMemoryConversation(chatId);
   }
 }
@@ -139,10 +137,7 @@ export async function saveConversationState(
   try {
     await saveConversationRow(chatId, nextState);
   } catch (error) {
-    console.warn(
-      "Could not save conversation state in Supabase; keeping it in memory.",
-      error instanceof Error ? error.message : "Unknown error.",
-    );
+    logInternalError("conversation-state-save", error);
   }
 }
 

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { getBinaryPaths } from "./capabilities.service.js";
+import { UserFacingError } from "./error-handler.service.js";
 
 const execFileAsync = promisify(execFile);
 const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
@@ -11,12 +12,12 @@ const MAX_VIDEO_DURATION_SECONDS = 600;
 const SUPPORTED_HOSTS = ["youtube.com", "youtu.be", "vimeo.com", "tiktok.com"];
 
 export function validatePublicVideoUrl(rawUrl: string): URL {
-  if (rawUrl.length > 2_048) throw new Error("URL is too long.");
+  if (rawUrl.length > 2_048) throw new UserFacingError("O link enviado não é válido ou não é suportado.", "video_url_invalid");
   let url: URL;
   try {
     url = new URL(rawUrl);
   } catch {
-    throw new Error("URL inválido.");
+    throw new UserFacingError("O link enviado não é válido ou não é suportado.", "video_url_invalid");
   }
   const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
   const supported = SUPPORTED_HOSTS.some(
@@ -29,7 +30,7 @@ export function validatePublicVideoUrl(rawUrl: string): URL {
     (url.port && url.port !== "443") ||
     !supported
   ) {
-    throw new Error("Este link não pertence a uma plataforma pública suportada.");
+    throw new UserFacingError("O link enviado não é válido ou não é suportado.", "video_url_unsupported");
   }
   return url;
 }
@@ -88,7 +89,7 @@ export async function downloadPublicVideo(rawUrl: string): Promise<{
     }
     const fileInfo = await stat(downloadedPath);
     if (!fileInfo.isFile() || fileInfo.size === 0 || fileInfo.size > MAX_VIDEO_BYTES) {
-      throw new Error("The downloaded video is empty or exceeds the size limit.");
+      throw new UserFacingError("O vídeo ultrapassa os limites permitidos para download ou envio.", "video_size_limit");
     }
     return {
       buffer: await readFile(downloadedPath),

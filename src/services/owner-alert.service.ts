@@ -1,4 +1,5 @@
 import { getAlertSetting } from "../database/productivity.repository.js";
+import { logInternalError, redactSensitiveText } from "./error-handler.service.js";
 
 interface AlertSocket {
   sendMessage(jid: string, content: { text: string }): Promise<unknown>;
@@ -34,9 +35,11 @@ async function sendOwnerAlert(key: string, title: string, detail: string): Promi
     const previous = lastSentAt.get(key) ?? 0;
     if (now - previous < ALERT_COOLDOWN_MS) return;
     lastSentAt.set(key, now);
-    await socket.sendMessage(ownerJid, { text: `◈ AXIOM ALERT · ${title}\n${detail}` });
+    const safeTitle = redactSensitiveText(title).slice(0, 120);
+    const safeDetail = redactSensitiveText(detail).slice(0, 600);
+    await socket.sendMessage(ownerJid, { text: `◈ AXIOM ALERT · ${safeTitle}\n${safeDetail}` });
   } catch (error) {
-    console.warn("Não foi possível enviar alerta administrativo.", error instanceof Error ? error.message : "Unknown error.");
+    logInternalError("owner-alert-send", error);
   }
 }
 

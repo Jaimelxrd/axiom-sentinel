@@ -7,6 +7,7 @@ import qrcode from "qrcode-terminal";
 import { handleIncomingMessages } from "../handlers/message.handler.js";
 import { setWhatsAppAuthenticated, setWhatsAppConnected } from "../services/system.service.js";
 import { startReminderScheduler } from "../services/reminder.service.js";
+import { logInternalError } from "../services/error-handler.service.js";
 import { setOwnerAlertSocket, recordServiceHealth } from "../services/owner-alert.service.js";
 
 const AUTH_DIRECTORY = "auth_info_baileys";
@@ -87,14 +88,14 @@ export async function startWhatsAppConnection(): Promise<void> {
         return;
       }
 
-      console.warn("Ligação ao WhatsApp encerrada.", lastDisconnect?.error);
+      if (lastDisconnect?.error) logInternalError("whatsapp-disconnect", lastDisconnect.error);
       if (!reconnectScheduled) {
         reconnectScheduled = true;
         scheduleReconnect();
       }
     });
   } catch (error) {
-    console.error("Não foi possível iniciar a ligação ao WhatsApp.", error);
+    logInternalError("whatsapp-connect", error);
     scheduleReconnect();
   }
 }

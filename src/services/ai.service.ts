@@ -7,6 +7,7 @@ import { getDeveloperContextForQuery } from "../data/developer-profile.js";
 import { IDENTITY_SEPARATION_INSTRUCTIONS } from "./identity.service.js";
 import { CONVERSATIONAL_PERSONALITY_INSTRUCTIONS } from "./personality.service.js";
 import { recordGeminiResult } from "./gemini-health.service.js";
+import { logInternalError } from "./error-handler.service.js";
 
 const DEFAULT_MODEL = "gemini-3.8-flash";
 const MAX_INPUT_LENGTH = 4_000;
@@ -289,7 +290,7 @@ export async function routeUserText(
     try {
       await saveInteractionId(conversationKey, interaction.id);
     } catch (error) {
-      console.warn("Não foi possível guardar o contexto Supabase.", error);
+      logInternalError("gemini-context-save", error);
     }
   }
   return decision;
@@ -311,7 +312,7 @@ export async function chatWithAI(
   try {
     previousInteractionId = await getPreviousInteractionId(conversationKey);
   } catch (error) {
-    console.warn("Não foi possível recuperar o contexto Supabase.", error);
+    logInternalError("gemini-context-load", error);
   }
 
   const startedAt = performance.now();
@@ -339,7 +340,7 @@ export async function chatWithAI(
     try {
       await saveInteractionId(conversationKey, interaction.id);
     } catch (error) {
-      console.warn("Não foi possível guardar o contexto Supabase.", error);
+      logInternalError("gemini-context-save", error);
     }
   }
 
@@ -395,7 +396,7 @@ export async function summarizeConversationWithAI(conversationKey: string): Prom
   try {
     previousInteractionId = await getPreviousInteractionId(conversationKey);
   } catch (error) {
-    console.warn("Não foi possível recuperar o contexto desta conversa.", error);
+    logInternalError("gemini-context-load", error);
     return "Não consegui aceder ao contexto desta conversa agora.";
   }
   if (!previousInteractionId) {
